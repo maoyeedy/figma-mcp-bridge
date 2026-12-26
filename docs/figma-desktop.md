@@ -1,9 +1,8 @@
 # Running Figma with the bridge
 
 Install, patch, launch and repair Figma desktop and the bridge plugin on Windows. Recipes run in this
-repo; from a project beside the farm use
-`just -f ../Dependencies/figma-mcp-bridge/justfile <recipe>`. How the launch scripts work inside:
-`tools/relaunch-plugin/CLAUDE.md`.
+clone; from another repo use `just -f <clone>/justfile <recipe>`. How the launch scripts work
+inside: `tools/relaunch-plugin/CLAUDE.md`.
 
 ## Everyday
 
@@ -32,12 +31,23 @@ repo; from a project beside the farm use
 
 1. `just figma-install`: the team Figma build through winget, plus a pin against winget upgrades.
    Figma still updates itself; a newer build is fine.
-2. `just build`.
+2. `just build`: builds `server/dist` and `plugin/dist` for this checkout.
 3. In Figma: Plugins > Development > Import plugin from manifest > `plugin/manifest.json` in this clone.
-4. Register the server in the consuming project; its `.mcp.json` is per machine and untracked:
-   `claude mcp add figma-bridge -s project -e FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1 -- figma-mcp-bridge`
-   (`just build` puts that command on PATH; if the shell cannot find it, add the folder `bun pm bin -g` prints to PATH).
-5. `just patch` with Figma closed: writes the debug-port patch and the "Figma (bridge)" shortcut.
+4. Install the server command on PATH: `bun add -g figma-mcp-bridge` (the published fork; `just link`
+   in `server/` links this checkout instead for live server edits).
+5. Register it user-wide in `~/.claude/skills/global/.mcp.json`, which every project and claude-compat
+   harness reads; a project `.mcp.json` entry of the same name overrides it:
+
+   ```json
+   "figma-bridge": {
+     "type": "stdio",
+     "command": "figma-mcp-bridge",
+     "args": [],
+     "env": { "FIGMA_BRIDGE_ENABLE_RUN_SCRIPT": "1" }
+   }
+   ```
+
+6. `just patch` with Figma closed: writes the debug-port patch and the "Figma (bridge)" shortcut.
    Optional; without it, start the plugin by hand (`Ctrl+Alt+P` runs the last plugin).
 
 ## When it fails
