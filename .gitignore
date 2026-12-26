@@ -184,3 +184,6 @@ server/dist/
 
 # Local context
 context/
+
+# Fork (maoyeedy): local screenshot output
+.shots/

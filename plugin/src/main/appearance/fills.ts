@@ -48,6 +48,21 @@ export const clearPaints = async ({ nodeIds, params }: OperationInput<"clear_pai
   });
 };
 
+// Replacing a paint list drops any color variables bound to it and any paint
+// style applied to it. Report what is about to go so the caller can rebind.
+const describeDroppedPaintRefs = (node: SceneNode, target: PaintTarget) => {
+  const field = target === "stroke" ? "strokes" : "fills";
+  const aliases = ("boundVariables" in node && node.boundVariables?.[field]) || [];
+  const styleId = (node as unknown as Record<string, unknown>)[
+    target === "stroke" ? "strokeStyleId" : "fillStyleId"
+  ];
+  const dropped = {
+    ...(aliases.length > 0 ? { variableIds: aliases.map((alias) => alias.id) } : {}),
+    ...(typeof styleId === "string" && styleId !== "" ? { styleId } : {}),
+  };
+  return Object.keys(dropped).length > 0 ? dropped : undefined;
+};
+
 export const applySolidPaint = (
   node: SceneNode,
   hex: string,
@@ -66,6 +81,7 @@ export const setSolidFill = async ({ nodeIds, params }: OperationInput<"set_soli
   const target = params.target ?? "fill";
   const { opacity } = params;
 
+  const droppedBindings = describeDroppedPaintRefs(node, target);
   applySolidPaint(node, params.hex, opacity, target);
 
   return {
@@ -76,6 +92,7 @@ export const setSolidFill = async ({ nodeIds, params }: OperationInput<"set_soli
       hex: params.hex,
       opacity: opacity ?? 1,
     },
+    ...(droppedBindings ? { droppedBindings } : {}),
   };
 };
 
@@ -103,6 +120,7 @@ export const setGradientFill = async ({ nodeIds, params }: OperationInput<"set_g
     readTransform(params.gradientTransform),
     params.opacity
   );
+  const droppedBindings = describeDroppedPaintRefs(node, target);
   applyPaint(node, paint, target);
 
   return {
@@ -113,5 +131,6 @@ export const setGradientFill = async ({ nodeIds, params }: OperationInput<"set_g
       gradientType: paintType,
       stops: paint.gradientStops.length,
     },
+    ...(droppedBindings ? { droppedBindings } : {}),
   };
 };

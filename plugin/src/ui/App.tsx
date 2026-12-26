@@ -70,6 +70,9 @@ export default function App() {
     // The main thread reads the persisted state asynchronously, so ask for it
     // on mount rather than relying on a broadcast we may have missed.
     parent.postMessage({ pluginMessage: { type: "request-ui-state" } satisfies UiMessage }, "*");
+    // The initial status posted right after showUI can land before this listener
+    // mounts; without fileKey the WebSocket never opens and ui-ready is never sent.
+    parent.postMessage({ pluginMessage: { type: "ui-ready" } satisfies UiMessage }, "*");
     return () => {
       window.removeEventListener("message", handleMessage);
     };

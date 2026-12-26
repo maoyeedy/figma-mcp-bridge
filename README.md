@@ -24,7 +24,7 @@
 
 <br/>
 
-<img src="https://raw.githubusercontent.com/gethopp/figma-mcp-bridge/main/logo.png" alt="Figma MCP Bridge" align="center" />
+<img src="https://raw.githubusercontent.com/maoyeedy/figma-mcp-bridge/main/logo.png" alt="Figma MCP Bridge" align="center" />
 
 <br/>
 
@@ -51,22 +51,28 @@ It also includes a small, opt-in set of **write tools** for safe agent-driven ed
 
 ### 1. Add the MCP server to your favourite AI tool
 
-Add the following to your AI tool's MCP configuration (e.g. Cursor, Windsurf, Claude Desktop):
+Install the server globally with Bun:
+
+```bash
+bun add -g figma-mcp-bridge
+```
+
+Then add the following to your AI tool's MCP configuration (e.g. Cursor, Windsurf, Claude Desktop):
 
 ```json
 {
   "figma-bridge": {
-    "command": "npx",
-    "args": ["-y", "@gethopp/figma-mcp-bridge"]
+    "command": "figma-mcp-bridge",
+    "args": []
   }
 }
 ```
 
-That's it — no binaries to download or install.
+The `figma-mcp-bridge` command resolves from Bun's global bin directory, so it keeps working when the checkout moves or is deleted.
 
 ### 2. Add the Figma plugin
 
-Download the plugin from the [latest release](https://github.com/gethopp/figma-mcp-bridge/releases) page, then in Figma go to `Plugins > Development > Import plugin from manifest` and select the `manifest.json` file from the `plugin/` folder. The same plugin runs in Figma design files, Dev Mode (read-only), and FigJam boards.
+Download the plugin from the [latest release](https://github.com/maoyeedy/figma-mcp-bridge/releases) page, then in Figma go to `Plugins > Development > Import plugin from manifest` and select the `manifest.json` file from the `plugin/` folder. The same plugin runs in Figma design files, Dev Mode (read-only), and FigJam boards.
 
 ### 3. Start using it 🎉
 
@@ -75,6 +81,27 @@ Open a Figma file, run the plugin, and start prompting your AI tool. The MCP ser
 To work across multiple files, just open the plugin in each Figma file. The bridge keeps all connections active and your AI agent can target any of them by `fileKey`.
 
 If you want to know more about how it works, read the [How it works](#how-it-works) section.
+
+## Restarting the plugin (Windows, optional)
+
+Figma has no launch API. `tools/relaunch-plugin/` closes and reopens the plugin
+through the Chrome DevTools Protocol, so a session recovers from "No plugin
+connected" without pressing anything.
+
+1. `node tools/relaunch-plugin/setup.mjs` patches the installed `app.asar` and
+   adds a separate `Figma (bridge)` shortcut (`--check` reports without
+   writing). Re-run it after every Figma update; a new version folder ships an
+   unpatched asar. Scoop and Squirrel (winget / official installer) layouts
+   both resolve.
+2. Start Figma from `Figma (bridge)`, then `just relaunch` (or `just open`
+   when Figma is closed). `just connected` lists the files attached to the
+   bridge.
+3. Another installed plugin: `node tools/relaunch-plugin/relaunch.mjs --name
+"<plugin name>"`.
+
+The everyday shortcut stays unpatched, so the debug port is only open while you
+work with the bridge. Why the patch is needed, and its caveats:
+`tools/relaunch-plugin/CLAUDE.md`.
 
 ## Available Tools
 
@@ -315,6 +342,36 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 
 - `run_script` executes arbitrary JavaScript in the open file, so it is off unless the MCP server runs with `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1`. The code is the body of an async function with `figma` in scope, and its `return` value must be JSON-serializable. Code that calls `.remove()` is rejected unless `allowRemove: true` is passed; this guards against accidental deletions and is not a security boundary. The server stops waiting after 3 minutes, but a script stuck in a loop keeps the plugin busy until it is closed.
 
+### Instance and slot-content traps (plugin API 1.140)
+
+Verified on Figma desktop 126.13.5 with `@figma/plugin-typings` 1.140. The behaviors are
+Figma's, not the bridge's, but rediscovering them costs bulk-edit passes hours. Two node
+classes behave differently, and mixing them up is where edits get lost:
+
+- **Slot content** (children appended into a SLOT) is owned by the frame: geometry edits,
+  `resize`, reparenting and `remove()` all work. The node ids carry the instance prefix
+  (`I<instance>;<slotId>;<ownId>`), which makes them easy to mistake for sublayers.
+- **Instance sublayers** (children of an INSTANCE proper) are not editable geometry:
+  `resize()` is silently ignored (no error, no effect), `x`/`y` and `layoutPositioning`
+  throw "cannot be overridden in an instance", and `componentPropertyReferences` is
+  settable on component (variant) sublayers only. Only `HUG`/`FILL` sizing works there —
+  size the instance root, or draw the component at the natural size its instances keep.
+- `setComponentProperty` does not exist in this API. A per-instance nested swap is:
+  `swapComponent(component)` on the sublayer, then re-fetch the node before further
+  writes — the pre-swap reference goes stale and edits through it are lost.
+- Children appended into slot content render in flow, but an `ABSOLUTE`-pinned child of
+  slot content did not render at all (exports show empty space). Pin with layout instead:
+  a fixed-size column with `SPACE_BETWEEN` and a bottom row beats absolute positioning.
+- A `FILL` child on an auto-layout primary axis consumes all leftover space, so
+  `itemSpacing` and `SPACE_BETWEEN` read back as set but never engage. Use fixed-size
+  children plus `SPACE_BETWEEN`. Related: `FILL` requires the node to already sit in an
+  auto-layout parent, `HUG` is invalid on layout-NONE frames, `counterAxisAlignItems` has
+  no `STRETCH` value, and `Group.resize()` scales the children with the group.
+- After heavy slot edits, sublayer reads can go stale (children mirroring the parent
+  instance's name and size). `get_layout_tree` and exports of the containing frame are the
+  reliable reads; `exportAsync` on an INSTANCE node itself can serve a stale render after
+  slot-content edits, while the frame-level export is fresh.
+
 #### Enabling `run_script`
 
 `run_script` is off by default. To turn it on, add `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT` to the server's `env` in your MCP configuration and restart your AI tool:
@@ -323,7 +380,7 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 {
   "figma-bridge": {
     "command": "npx",
-    "args": ["-y", "@gethopp/figma-mcp-bridge"],
+    "args": ["-y", "figma-mcp-bridge"],
     "env": {
       "FIGMA_BRIDGE_ENABLE_RUN_SCRIPT": "1"
     }
@@ -348,7 +405,7 @@ This repo uses [Bun](https://bun.sh) as its package manager and script runner th
 #### 1. Clone this repository locally
 
 ```bash
-git clone git@github.com:gethopp/figma-mcp-bridge.git
+git clone git@github.com:maoyeedy/figma-mcp-bridge.git
 ```
 
 #### 2. Install root tooling
@@ -433,7 +490,7 @@ The MCP server is the core of the Figma MCP Bridge. It maintains a registry of W
 - Forwarding responses back to the AI client
 - Handling leader election (as we can have only one WS connection to an MCP server at a time)
 
-The leader listens on `127.0.0.1` only. Its endpoints have no authentication, so other machines on the network must not reach them. If the plugin runs on another host (for example, the MCP server runs in a VM or a container), set `FIGMA_BRIDGE_HOST=0.0.0.0` (or `::`) in the MCP server environment. Use this only on a network that you trust.
+The leader listens on `127.0.0.1` only. Its endpoints have no authentication, so other machines on the network must not reach them. Only when the plugin runs on another host (for example, the MCP server runs in a VM or a container) set both `FIGMA_BRIDGE_HOST=0.0.0.0` (or `::`) and `FIGMA_BRIDGE_ALLOW_REMOTE=1` in the MCP server environment; the bridge refuses a non-loopback host without the second variable. Use this only on a network that you trust.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
