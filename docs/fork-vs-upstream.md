@@ -10,7 +10,7 @@ In short: upstream is an MCP server you install, plus a Figma plugin you import 
 | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `figma-mcp-bridge setup`, `open`, `export`, `call`; without a command it is still the MCP server          | `server/src/desktop/cli.ts`, hook in `server/src/index.ts`                              |
 | `open_figma` tool: the agent starts Figma and the plugin itself (Windows)                                 | `server/src/desktop/tool.ts`, `open.ts`, `cdp.ts`, `figma.ts`                           |
-| The npm package carries the plugin and keeps the imported copy up to date                                 | `server/src/desktop/plugin.ts`, `server/scripts/bundle-plugin.mjs`                      |
+| The npm package carries the plugin and keeps the imported copy up to date                                 | `server/src/desktop/plugin.ts`, `server/scripts/bundle-plugin.ts`                       |
 | Export of a file or some pages to a zip an agent reads offline                                            | `server/src/desktop/exportLibrary.ts`                                                   |
 | `FIGMA_BRIDGE_TOOLS=core`: 10 tools instead of 85, about a tenth of the tokens                            | `server/src/toolset.ts`, hook in `index.ts`                                             |
 | `run_script` takes `codePath`, `args`, `page`, `transaction`; errors name the script line                 | `plugin/src/main/runScriptSupport.ts`, hooks in `runScript.ts`, `schema.ts`, `tools.ts` |
@@ -50,7 +50,7 @@ Each is one or a few lines in an upstream file. The build stays green without mo
 | `plugin/src/main/appearance/fills.ts` | `describeDroppedPaintRefs`                                             | bindings vanish without a word                                  |
 | `plugin/src/ui/App.tsx`               | `ui-ready` on mount                                                    | the plugin sometimes never connects                             |
 | `server/package.json`                 | `name`, `version`, links, `scripts` (`just sync` keeps them)           | publishes under a foreign name, or without the plugin           |
-| `server/tsconfig.json`                | `exclude` of tests                                                     | the build fails on `bun:test`                                   |
+| `server/tsconfig.build.json`          | `exclude` of tests                                                     | the build fails on `bun:test`                                   |
 
 Tests notice a lost `codePath`, `args`, `page`, `transaction`, screenshot scale or test exclude. Check the others by hand.
 

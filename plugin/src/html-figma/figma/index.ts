@@ -1,4 +1,4 @@
-import { LayerNode, PlainLayerNode } from "../types";
+import type { LayerNode, PlainLayerNode } from "../types";
 import { traverseAsync } from "../utils";
 import { processLayer } from "./processLayer";
 

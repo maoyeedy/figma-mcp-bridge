@@ -19,7 +19,7 @@ export interface PageSession {
 
 export async function listPages(): Promise<Page[]> {
   const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
-  const targets: Page[] = await res.json();
+  const targets = (await res.json()) as Page[];
   return targets.filter(({ type }) => type === "page");
 }
 

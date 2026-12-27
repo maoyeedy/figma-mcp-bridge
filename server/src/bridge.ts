@@ -254,7 +254,7 @@ export class Bridge {
     }
 
     // Reject all pending requests
-    for (const [id, { reject, timeout }] of this.pending) {
+    for (const [, { reject, timeout }] of this.pending) {
       clearTimeout(timeout);
       reject(new Error("Bridge closed"));
     }

@@ -51,7 +51,9 @@ export const applyAnimationStyle = async ({
     node.applyAnimationStyle(styleId, animationStyleData);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${APPLY_TOOL} failed on ${node.id}: ${reason}. ${CONFIG_SHAPE}`);
+    throw new Error(`${APPLY_TOOL} failed on ${node.id}: ${reason}. ${CONFIG_SHAPE}`, {
+      cause: error,
+    });
   }
   return {
     nodeId: node.id,

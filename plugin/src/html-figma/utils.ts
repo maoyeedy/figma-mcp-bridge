@@ -1,7 +1,7 @@
-import { LayerNode, Unit } from "./types";
+import type { LayerNode, Unit } from "./types";
 
 export const hasChildren = <T>(node: T) =>
-  // @ts-expect-error
+  // @ts-expect-error generic node is not known to have children
   node && Array.isArray(node.children);
 
 export function traverse(
@@ -12,7 +12,7 @@ export function traverse(
   if (layer) {
     cb(layer, parent);
     if (hasChildren<LayerNode>(layer)) {
-      // @ts-expect-error
+      // @ts-expect-error LayerNode children are not narrowed by hasChildren
       layer.children.forEach((child) => traverse(child as LayerNode, cb, layer));
     }
   }
@@ -25,9 +25,9 @@ export function traverseMap<T>(
 ) {
   if (layer) {
     const newLayer = cb(layer, parent);
-    // @ts-expect-error
+    // @ts-expect-error generic layer is not known to have children
     if (newLayer?.children?.length) {
-      // @ts-expect-error
+      // @ts-expect-error generic layer is not known to have children
       newLayer.children = newLayer.children.map((child) => traverseMap(child, cb, layer));
     }
     return newLayer;
@@ -42,8 +42,8 @@ export async function traverseAsync<T>(
   if (layer) {
     await cb(layer, parent);
     if (hasChildren(layer)) {
-      // @ts-ignore
-      for (let child of layer.children.reverse()) {
+      // @ts-expect-error generic layer is not known to have children
+      for (const child of layer.children.reverse()) {
         await traverseAsync(child as T, cb, layer);
       }
     }
@@ -68,7 +68,7 @@ export function getRgb(colorString?: string | null): ParsedColor | null {
     return null;
   }
   const [_1, r, g, b, _2, a] = (colorString!.match(
-    /rgba?\(([\d\.]+), ([\d\.]+), ([\d\.]+)(, ([\d\.]+))?\)/
+    /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(, ([\d.]+))?\)/
   )! || []) as string[];
 
   const none = a && parseFloat(a) === 0;
@@ -84,7 +84,7 @@ export function getRgb(colorString?: string | null): ParsedColor | null {
   return null;
 }
 
-export const fastClone = (data: any) =>
+export const fastClone = (data: unknown) =>
   typeof data === "symbol" ? null : JSON.parse(JSON.stringify(data));
 
 export const toNum = (v: string): number => {

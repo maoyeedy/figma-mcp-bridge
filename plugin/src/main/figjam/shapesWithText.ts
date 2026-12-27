@@ -61,7 +61,9 @@ export const createShapeWithText = async ({ params }: OperationInput<"create_sha
       }
     } catch (e) {
       shape.remove();
-      throw new Error(`Failed to set shape text: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`Failed to set shape text: ${e instanceof Error ? e.message : String(e)}`, {
+        cause: e,
+      });
     }
   }
 
@@ -70,7 +72,8 @@ export const createShapeWithText = async ({ params }: OperationInput<"create_sha
   } catch (e) {
     shape.remove();
     throw new Error(
-      `Failed to append shape to parent: ${e instanceof Error ? e.message : String(e)}`
+      `Failed to append shape to parent: ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e }
     );
   }
   positionNode(shape, params.x, params.y);

@@ -5,6 +5,12 @@ import type { OperationInput } from "../registry";
 
 type NodeAction = Extract<Action, { type: "NODE" }>;
 
+/**
+ * Figma's `Navigation` union, spelled out because the DOM lib declares a global
+ * `Navigation` interface that shadows @figma/plugin-typings' type alias.
+ */
+const navigationOf = (action: NodeAction): string => action.navigation as unknown as string;
+
 /** Fields get_prototype_connections adds to actions; Figma rejects them as unknown keys. */
 const RESOLVED_FIELDS = new Set(["destination", "variable", "collectionName", "modeName"]);
 
@@ -40,7 +46,7 @@ const checkDestination = async (action: NodeAction) => {
     throw new Error(`set_reactions: destination ${action.destinationId} not found`);
   }
   if (
-    action.navigation === "CHANGE_TO" &&
+    navigationOf(action) === "CHANGE_TO" &&
     (destination.type !== "COMPONENT" || destination.parent?.type !== "COMPONENT_SET")
   ) {
     throw new Error(
@@ -77,7 +83,7 @@ export const setReactions = async ({ nodeIds, params }: OperationInput<"set_reac
     await node.setReactionsAsync(reactions);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`set_reactions on ${node.id}: ${message}. ${REACTION_HINT}`);
+    throw new Error(`set_reactions on ${node.id}: ${message}. ${REACTION_HINT}`, { cause: error });
   }
 
   return {

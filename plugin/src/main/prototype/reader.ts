@@ -12,11 +12,21 @@ const DEFAULT_MAX_SCREENS = 25;
 /** Containers whose direct children are screens. */
 const SCREEN_PARENT_TYPES = new Set<NodeType>(["DOCUMENT", "PAGE", "SECTION"]);
 
+/**
+ * Figma's `Navigation` union, spelled out because the DOM lib declares a global
+ * `Navigation` interface that shadows @figma/plugin-typings' type alias.
+ */
+type FigmaNavigation = "NAVIGATE" | "SWAP" | "OVERLAY" | "SCROLL_TO" | "CHANGE_TO";
+
+/** Reads the navigation off a NODE action under the DOM lib's shadowed type. */
+const navigationOf = (action: Extract<Action, { type: "NODE" }>): FigmaNavigation =>
+  action.navigation as unknown as FigmaNavigation;
+
 /** Navigations that put a different screen in front of the user. */
-const SCREEN_NAVIGATIONS = new Set<Navigation>(["NAVIGATE", "SWAP", "OVERLAY"]);
+const SCREEN_NAVIGATIONS = new Set<FigmaNavigation>(["NAVIGATE", "SWAP", "OVERLAY"]);
 
 /** Navigations that open the destination as an overlay, using its overlay settings. */
-const OVERLAY_NAVIGATIONS = new Set<Navigation>(["SWAP", "OVERLAY"]);
+const OVERLAY_NAVIGATIONS = new Set<FigmaNavigation>(["SWAP", "OVERLAY"]);
 
 type NodeRef = Pick<BaseNode, "id" | "name" | "type">;
 
@@ -127,7 +137,7 @@ function pageOf(node: BaseNode): PageNode | null {
 }
 
 const isScreenNavigation = (action: LeafAction): action is Extract<LeafAction, { type: "NODE" }> =>
-  action.type === "NODE" && SCREEN_NAVIGATIONS.has(action.navigation);
+  action.type === "NODE" && SCREEN_NAVIGATIONS.has(navigationOf(action));
 
 function edgeKind(action: LeafAction): EdgeKind {
   switch (action.type) {
@@ -310,7 +320,7 @@ class PrototypeReader {
       case "NODE":
         return {
           ...action,
-          destination: await this.resolveDestination(action.destinationId, action.navigation),
+          destination: await this.resolveDestination(action.destinationId, navigationOf(action)),
         };
       case "UPDATE_MEDIA_RUNTIME":
         return { ...action, destination: await this.resolveDestination(action.destinationId) };
@@ -353,7 +363,7 @@ class PrototypeReader {
 
   private async resolveDestination(
     id: string | null | undefined,
-    navigation?: Navigation
+    navigation?: FigmaNavigation
   ): Promise<Destination | null> {
     if (!id) return null;
     const node = await this.getNode(id);

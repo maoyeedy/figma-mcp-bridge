@@ -390,7 +390,7 @@ git clone git@github.com:maoyeedy/figma-mcp-bridge.git
 
 #### 2. Install root tooling
 
-Install the root dependencies once. This runs Husky's `prepare` script, which installs the Git pre-commit hook that formats staged files with Prettier.
+Install the root dependencies once.
 
 ```bash
 cd figma-mcp-bridge && bun install
@@ -402,11 +402,14 @@ cd figma-mcp-bridge && bun install
 
 ### Code style
 
-The repo is formatted with [Prettier](https://prettier.io) (config in `.prettierrc`). A Husky pre-commit hook runs `lint-staged`, which formats only your staged files, so commits stay formatted automatically. You can also run it manually:
+The repo uses Bun 1.5's built-in toolchain: `bun check` for types, `bun lint` for lint and `bun fmt` for formatting (it reads `.prettierrc` and `.prettierignore`). CI runs `bun run check` on every push and pull request; there are no Git hooks. You can run the steps manually:
 
 ```bash
-bun run format        # format the whole repo
-bun run format:check  # verify formatting without writing (useful in CI)
+bun run fmt         # format the whole repo
+bun run fmt:check   # verify formatting without writing
+bun run lint        # lint the repo
+bun run typecheck   # typecheck every project with bun check
+bun run check       # build, typecheck, lint, format check and tests
 ```
 
 ## Structure

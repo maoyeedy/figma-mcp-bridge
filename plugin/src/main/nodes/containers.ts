@@ -57,7 +57,8 @@ export const createSection = async ({ params }: OperationInput<"create_section">
   } catch (e) {
     section.remove();
     throw new Error(
-      `Failed to append section to parent: ${e instanceof Error ? e.message : String(e)}`
+      `Failed to append section to parent: ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e }
     );
   }
   positionNode(section, params.x, params.y);

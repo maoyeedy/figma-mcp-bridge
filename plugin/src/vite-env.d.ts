@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 interface ImportMetaEnv {
   /**
    * WebSocket endpoint of the bridge server. Overrides the built-in default.

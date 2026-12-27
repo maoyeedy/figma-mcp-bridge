@@ -17,7 +17,9 @@ export const runScript = async ({ params }: OperationInput<"run_script">) => {
   try {
     result = await new AsyncFunction("figma", "args", code)(figma, params.args ?? {});
   } catch (error) {
-    throw new Error([formatScriptError(error), await rollBack?.()].filter(Boolean).join("\n"));
+    throw new Error([formatScriptError(error), await rollBack?.()].filter(Boolean).join("\n"), {
+      cause: error,
+    });
   }
   let serialized: string | undefined;
   try {

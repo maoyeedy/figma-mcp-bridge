@@ -1644,7 +1644,9 @@ async function fetchImageBytes(source: string): Promise<Buffer> {
     return await downloadImage(new URL(source), signal);
   } catch (err) {
     if (signal.aborted) {
-      throw new Error(`Timed out fetching image after ${IMAGE_FETCH_TIMEOUT_MS}ms`);
+      throw new Error(`Timed out fetching image after ${IMAGE_FETCH_TIMEOUT_MS}ms`, {
+        cause: err,
+      });
     }
     throw err;
   }
@@ -1962,7 +1964,8 @@ async function writeBase64ToFile(
     } catch (err) {
       if (isNodeError(err) && err.code === "EEXIST") {
         throw new Error(
-          `File already exists at outputPath: ${outputPath}. Pass overwrite: true to replace it.`
+          `File already exists at outputPath: ${outputPath}. Pass overwrite: true to replace it.`,
+          { cause: err }
         );
       }
       throw err;

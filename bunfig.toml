@@ -1,0 +1,37 @@
+# Bun 1.5 toolchain: `bun check`, `bun lint` and `bun fmt` are the typecheck, lint and format
+# gates (see `bun run check`). Prettier-compatible .prettierrc/.prettierignore still feed `bun fmt`.
+
+[lint]
+# Mirrors .prettierignore: generated, vendored and local-only trees.
+ignorePatterns = [
+  "node_modules/",
+  "dist/",
+  "server/dist/",
+  "plugin/dist/",
+  "workspace/",
+  ".shots/",
+  ".claude/",
+  "server/README.md",
+  "server/LICENSE.md",
+]
+
+[lint.rules]
+# Style-only rules that would churn hand-written code; keep them off rather than rewrite.
+"prefer-template" = "off" # html-figma concatenates strings deliberately
+"@typescript-eslint/no-non-null-assertion" = "off" # regex matches are checked before indexing
+
+[fmt]
+printWidth = 100
+endOfLine = "lf"
+sortImports = false
+ignorePatterns = [
+  "node_modules/",
+  "dist/",
+  "server/dist/",
+  "plugin/dist/",
+  "workspace/",
+  ".shots/",
+  ".claude/",
+  "server/README.md",
+  "server/LICENSE.md",
+]

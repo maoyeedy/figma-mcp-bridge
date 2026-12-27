@@ -22,7 +22,7 @@ const base = `http://localhost:${process.env.FIGMA_BRIDGE_PORT ?? 1994}`;
 export async function bridgeVersion(): Promise<string | undefined> {
   try {
     const res = await fetch(base + "/ping", { signal: AbortSignal.timeout(2000) });
-    const { version }: { version?: string } = await res.json();
+    const { version } = (await res.json()) as { version?: string };
     return version ?? "unknown";
   } catch {
     return undefined;
@@ -41,7 +41,7 @@ export async function call<T>(request: CallRequest, timeoutMs = 200_000): Promis
     }
     throw error;
   });
-  const { data, error }: { data: T; error?: string } = await res.json();
+  const { data, error } = (await res.json()) as { data: T; error?: string };
   if (error) throw new Error(error);
   return data;
 }

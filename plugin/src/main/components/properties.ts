@@ -223,7 +223,9 @@ export const addComponentProperty = async ({
   } catch (error) {
     if (type !== "VARIANT") owner.deleteComponentProperty(key);
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`${toolName}: could not bind "${name}", so it was removed again: ${message}`);
+    throw new Error(`${toolName}: could not bind "${name}", so it was removed again: ${message}`, {
+      cause: error,
+    });
   }
 };
 

@@ -3,6 +3,7 @@
   "version": "0.2.1",
   "description": "MCP server that bridges Figma plugin data to AI tools without hitting API rate limits",
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "bin": {
     "figma-mcp-bridge": "dist/index.js"
   },
@@ -11,9 +12,14 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
-    "bundle-plugin": "node scripts/bundle-plugin.mjs",
-    "prepack": "bun run build && bun run bundle-plugin"
+    "build": "tsc -p tsconfig.build.json",
+    "bundle-plugin": "bun scripts/bundle-plugin.ts",
+    "prepack": "bun run build && bun run bundle-plugin",
+    "typecheck": "bun check --no-script -p .",
+    "lint": "bun lint --no-script --max-warnings=0",
+    "fmt:check": "bun fmt --no-script --check",
+    "test": "bun test ./src",
+    "check": "bun run typecheck && bun run lint && bun run fmt:check && bun run test"
   },
   "keywords": [
     "figma",
@@ -40,11 +46,13 @@
     "zod": "^3.24.0"
   },
   "devDependencies": {
+    "@types/bun": "1.5.0",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.5.0",
     "typescript": "^5.6.0"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=20.0.0",
+    "bun": ">=1.5.0"
   }
 }

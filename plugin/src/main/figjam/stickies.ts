@@ -19,7 +19,9 @@ export const createSticky = async ({ params }: OperationInput<"create_sticky">) 
       sticky.text.characters = params.characters;
     } catch (e) {
       sticky.remove();
-      throw new Error(`Failed to set sticky text: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`Failed to set sticky text: ${e instanceof Error ? e.message : String(e)}`, {
+        cause: e,
+      });
     }
   }
 
@@ -32,7 +34,8 @@ export const createSticky = async ({ params }: OperationInput<"create_sticky">) 
   } catch (e) {
     sticky.remove();
     throw new Error(
-      `Failed to append sticky to parent: ${e instanceof Error ? e.message : String(e)}`
+      `Failed to append sticky to parent: ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e }
     );
   }
   positionNode(sticky, params.x, params.y);

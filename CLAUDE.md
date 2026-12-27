@@ -26,7 +26,8 @@ First ask whether `run_script` already does it: a new tool costs every client to
 
 ## Test
 
-- Tests sit beside the code as `*.test.ts` (`bun:test`); `just check` runs all of them. A fake `figma` global for plugin code: `plugin/src/main/runScript.test.ts`.
+- Tests sit beside the code as `*.test.ts` (`bun:test`); `just check` (`bun run check`) builds, typechecks with `bun check`, lints with `bun lint`, checks formatting with `bun fmt` and runs all of them. A fake `figma` global for plugin code: `plugin/src/main/runScript.test.ts`.
+- Toolchain is Bun 1.5 only: `bun check` / `bun lint` / `bun fmt` for gates; `typescript` stays in `server/` only because `tsc -p tsconfig.build.json` emits `dist/` (declarations and sourcemaps) for the npm package. `server/tsconfig.json` and `plugin/tsconfig*.json` are the check configs; `plugin/tsconfig.test.json` adds the test files.
 - Mocks do not show Figma's timing, tabs or menus: after a change to `server/src/desktop/` or `run_script`, run the real command on a file nobody works in.
 - Try writes on an empty page of a throwaway file and remove what you made.
 

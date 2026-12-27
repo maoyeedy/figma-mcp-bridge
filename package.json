@@ -1,17 +1,18 @@
 {
   "private": true,
+  "packageManager": "bun@1.5.0",
+  "engines": {
+    "bun": ">=1.5.0"
+  },
   "devDependencies": {
-    "husky": "^9.1.7",
-    "lint-staged": "^17.3.0",
-    "prettier": "3.9.6"
+    "@types/bun": "1.5.0"
   },
   "scripts": {
-    "prepare": "husky",
-    "format": "prettier --write --ignore-unknown .",
-    "format:check": "prettier --check --ignore-unknown .",
-    "check": "cd server && bun run build && cd ../plugin && bun run typecheck && bun run build && cd .. && bun run format:check"
-  },
-  "lint-staged": {
-    "**/*": "prettier --write --ignore-unknown"
+    "typecheck": "bun check --no-script -p . && bun check --no-script -p server && bun check --no-script -p plugin && bun check --no-script -p plugin/tsconfig.test.json",
+    "lint": "bun lint --no-script --max-warnings=0",
+    "fmt": "bun fmt --no-script",
+    "fmt:check": "bun fmt --no-script --check",
+    "test": "bun test ./server/src ./plugin/src/main",
+    "check": "bun tools/check.ts"
   }
 }

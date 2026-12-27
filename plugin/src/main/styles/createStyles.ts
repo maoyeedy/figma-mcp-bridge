@@ -240,7 +240,9 @@ const finishCreate = async <S extends LocalStyle>(
   } catch (error) {
     style.remove();
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`${toolName}: Figma rejected the style "${name}": ${message}`);
+    throw new Error(`${toolName}: Figma rejected the style "${name}": ${message}`, {
+      cause: error,
+    });
   }
   return { styleId: style.id, type: style.type, ...(await describeStyle(style)) };
 };

@@ -109,9 +109,10 @@ const allPropertyNames = [
   "layoutGrids",
 ];
 
-type AnyStringMap = { [key: string]: any };
+type AnyStringMap = { [key: string]: unknown };
 
-export function assign(a: BaseNode & AnyStringMap, b: AnyStringMap) {
+export function assign(a: BaseNode, b: AnyStringMap) {
+  const target = a as unknown as Record<string, unknown>;
   for (const key in b) {
     const value = b[key];
     if (key === "data" && value && typeof value === "object") {
@@ -125,7 +126,7 @@ export function assign(a: BaseNode & AnyStringMap, b: AnyStringMap) {
       ["width", "height", "type", "ref", "children", "svg"].indexOf(key) === -1
     ) {
       try {
-        a[key] = b[key];
+        target[key] = value;
       } catch (err) {
         console.warn(`Assign error for property "${key}"`, a, b, err);
       }
@@ -135,17 +136,18 @@ export function assign(a: BaseNode & AnyStringMap, b: AnyStringMap) {
 
 // The Figma nodes are hard to inspect at a glance because almost all properties are non enumerable
 // getters. This removes that wrapping for easier inspecting
-export const cloneObject = (obj: any, valuesSet = new Set()) => {
+export const cloneObject = (obj: unknown) => {
   if (!obj || typeof obj !== "object") {
     return obj;
   }
 
-  const newObj: any = Array.isArray(obj) ? [] : {};
+  const source = obj as Record<string, unknown>;
+  const newObj = (Array.isArray(obj) ? [] : {}) as Record<string, unknown>;
 
   for (const property of allPropertyNames) {
-    const value = obj[property];
+    const value = source[property];
     if (value !== undefined && typeof value !== "symbol") {
-      newObj[property] = obj[property];
+      newObj[property] = source[property];
     }
   }
 

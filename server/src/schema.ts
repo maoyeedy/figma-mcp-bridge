@@ -92,6 +92,7 @@ const FIGJAM_SHAPE_TYPES = [
 /* Type gymnastics to ensure all shape types are listed on transpile time */
 type UnlistedShapeType = Exclude<FigJamShapeType, (typeof FIGJAM_SHAPE_TYPES)[number]>;
 const allShapeTypesListed: [UnlistedShapeType] extends [never] ? true : UnlistedShapeType = true;
+void allShapeTypesListed;
 
 const figJamShapeType = z.enum(FIGJAM_SHAPE_TYPES);
 const imageScaleMode = z.enum(["FILL", "FIT"]);
@@ -2403,7 +2404,7 @@ export type PluginToolName = keyof PluginParamsMap;
 
 /** Tools whose params are all optional, so they can be sent without any. */
 export type ParamlessToolName = {
-  [K in PluginToolName]: {} extends PluginParamsMap[K] ? K : never;
+  [K in PluginToolName]: Record<never, never> extends PluginParamsMap[K] ? K : never;
 }[PluginToolName];
 
 /**

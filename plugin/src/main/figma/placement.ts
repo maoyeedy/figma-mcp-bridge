@@ -37,7 +37,8 @@ export const placeAfterSource = (source: SceneNode, copy: SceneNode, toolName: s
     copy.remove();
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `${toolName}: cannot place a copy of ${source.id} next to it in ${parent.id} (${parent.type}): ${reason}`
+      `${toolName}: cannot place a copy of ${source.id} next to it in ${parent.id} (${parent.type}): ${reason}`,
+      { cause: error }
     );
   }
 };

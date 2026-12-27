@@ -29,7 +29,8 @@ const addModeWithHint = (
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `${toolName}: Figma refused to add mode "${name}" to "${collection.name}": ${message}. The number of modes per collection is limited by the file's Figma plan.`
+      `${toolName}: Figma refused to add mode "${name}" to "${collection.name}": ${message}. The number of modes per collection is limited by the file's Figma plan.`,
+      { cause: error }
     );
   }
 };
@@ -126,7 +127,8 @@ export const updateVariableCollection = async ({
       const message = error instanceof Error ? error.message : String(error);
       const removed = removedModes.map((mode) => `"${mode.name}"`).join(", ");
       throw new Error(
-        `${message} The collection was partly updated; removed modes and their values: ${removed}. Re-read it with get_variable_defs before retrying.`
+        `${message} The collection was partly updated; removed modes and their values: ${removed}. Re-read it with get_variable_defs before retrying.`,
+        { cause: error }
       );
     }
   };

@@ -55,7 +55,9 @@ export const createConnector = async ({ params }: OperationInput<"create_connect
     await appendToParentIfProvided(connector, params.parentId);
   } catch (e) {
     connector.remove();
-    throw new Error(`Failed to create connector: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`Failed to create connector: ${e instanceof Error ? e.message : String(e)}`, {
+      cause: e,
+    });
   }
 
   return {

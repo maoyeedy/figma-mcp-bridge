@@ -2,7 +2,7 @@ import { getImageFills } from "../utils";
 import { processImages } from "./images";
 import { getMatchingFont } from "./getFont";
 import { assign } from "./helpers";
-import { LayerNode, PlainLayerNode, WithRef } from "../types";
+import type { LayerNode, PlainLayerNode, WithRef } from "../types";
 
 /**
  * The nodes `createNodeFromLayer` produces all support `resize`; `SceneNode` as
@@ -64,7 +64,7 @@ export const processLayer = async (
   if (SIMPLE_TYPES.includes(layer.type as string)) {
     parentFrame.appendChild(processDefaultElement(layer, node));
   }
-  // @ts-expect-error
+  // @ts-expect-error layer ref is set after the node exists
   layer.ref = node;
 
   if (layer.type === "RECTANGLE") {

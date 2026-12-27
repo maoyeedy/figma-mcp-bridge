@@ -128,7 +128,7 @@ export async function debugPortOwner(): Promise<string | undefined> {
     const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`, {
       signal: AbortSignal.timeout(1500),
     });
-    const info: Record<string, string> = await res.json();
+    const info = (await res.json()) as Record<string, string>;
     return info["User-Agent"] ?? info.Browser ?? "unknown";
   } catch {
     return undefined;
