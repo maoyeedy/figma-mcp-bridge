@@ -32,7 +32,6 @@ sync *args:
     bun tools/sync.ts @($args | Select-Object -Skip 1)
 
 # push main and publish server/package.json's version to npm through a GitHub release
-[confirm("Push main and publish to npm?")]
 release:
     bun tools/release.ts
 

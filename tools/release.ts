@@ -1,6 +1,23 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
 import { fail, read, root, run } from "./run.ts";
+
+/** npm-style y/N prompt; Enter, EOF, or anything but y/yes declines. */
+function confirm(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    let answered = false;
+    rl.question(`${question} (y/N) `, (answer) => {
+      answered = true;
+      rl.close();
+      resolve(/^y(es)?$/i.test(answer.trim()));
+    });
+    rl.once("close", () => {
+      if (!answered) resolve(false);
+    });
+  });
+}
 
 if (read(["git", "branch", "--show-current"]) !== "main") fail("not on main");
 if (read(["git", "status", "--porcelain"])) fail("uncommitted changes; commit them first");
@@ -10,6 +27,10 @@ const tag = `fork-v${version}`;
 const repo = "maoyeedy/figma-mcp-bridge";
 if (read(["git", "ls-remote", "--tags", "origin", tag])) {
   fail(`${tag} exists; next: raise the version in server/package.json`);
+}
+if (!(await confirm("Push main and publish to npm?"))) {
+  console.log("Aborted.");
+  process.exit(0);
 }
 run(["git", "push", "origin", "main"]);
 run(
