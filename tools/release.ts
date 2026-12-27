@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { spawnSync } from "node:child_process";
 import { fail, read, root, run } from "./run.ts";
 
 if (read(["git", "branch", "--show-current"]) !== "main") fail("not on main");
@@ -37,5 +38,8 @@ for (let i = 0; i < 15 && !id; i++) {
   id = read([...find, "--json", "databaseId", "--jq", ".[0].databaseId // empty"]);
 }
 if (!id) fail(`no publish run for ${tag}; next: gh run list --repo ${repo}`);
-run(["gh", "run", "watch", id, "--repo", repo, "--exit-status", "--compact"]);
+const watch = ["gh", "run", "watch", id, "--repo", repo, "--exit-status", "--compact"];
+if (spawnSync(watch[0], watch.slice(1), { stdio: "inherit" }).status !== 0) {
+  fail(`npm did not get ${version}; next: fix the cause, then gh run rerun ${id} --repo ${repo}`);
+}
 console.log(`ok: ${version} is on npm; next: bun add -g figma-mcp-bridge@${version}`);

@@ -35,6 +35,11 @@ export async function call<T>(request: CallRequest, timeoutMs = 200_000): Promis
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
     signal: AbortSignal.timeout(timeoutMs),
+  }).catch((error: unknown) => {
+    if (error instanceof TypeError) {
+      throw new Error("no bridge server is running; it runs while an AI session with it is open");
+    }
+    throw error;
   });
   const { data, error }: { data: T; error?: string } = await res.json();
   if (error) throw new Error(error);

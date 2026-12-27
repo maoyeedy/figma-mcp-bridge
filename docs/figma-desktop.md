@@ -17,12 +17,12 @@ The first and last need Figma closed: it locks or rewrites those files.
 
 ## What `open` does
 
-1. After a package upgrade, it updates the plugin folder. It never replaces the same or a later version.
-2. It stops here when the plugin is connected to the wanted file, unless `--restart` is given.
-3. When Figma is closed, it patches a new `app.asar` if Figma updated itself, ends a leftover `figma_agent.exe` that still holds port 9222, then starts the `Figma (bridge)` shortcut.
-4. It closes the running bridge plugin. This needs `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` on the server that owns port 1994.
-5. It brings the wanted design tab forward, because a background tab has no Plugins menu, and clicks Main menu > Plugins > Development > the plugin.
-6. It waits until the bridge server lists the plugin.
+1. It stops at once when the plugin is connected to the wanted file, unless `--restart` is given or the package carries a later plugin.
+2. When Figma is closed, it patches a new `app.asar` if Figma updated itself, ends a leftover `figma_agent.exe` that still holds port 9222, then starts the `Figma (bridge)` shortcut.
+3. It brings the wanted design tab forward, because a background tab has no Plugins menu.
+4. It updates the plugin folder when the package carries a later plugin, never for the same or an older one.
+5. It closes the bridge plugin in that file. This needs `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` on the server that owns port 1994. Other files stay connected, except when `--plugin` starts a different plugin.
+6. It clicks Main menu > Plugins > Development > the plugin, and waits until the server lists a new connection.
 
 - Run one plugin at a time: the bridge and the Unity UI Toolkit Connector stall each other. `open --plugin "Unity UI Toolkit Connector"` switches to it, and `open` switches back.
 - A `figma.com/community/...` page has no file to open: click "Open in Figma" there and use the link of the copy.

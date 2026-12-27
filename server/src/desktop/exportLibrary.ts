@@ -315,7 +315,7 @@ const slug = (name: string, taken: Set<string>): string => {
 /** The connected file to export; undefined when none matches yet. */
 const pickFile = async (match: string): Promise<ConnectedFile | undefined> => {
   const files = (await connectedFiles()).filter(
-    (f) => match.startsWith("https://") || f.fileName.includes(match)
+    (f) => f.fileKey === match || f.fileName.includes(match)
   );
   if (files.length > 1) {
     throw new Error("several files open, name one: " + files.map((f) => f.fileName).join(", "));
@@ -349,15 +349,16 @@ export async function exportLibrary(
       for (let i = 0; i < 40 && !(await bridgeVersion()); i++) await sleep(250);
     }
     // A running plugin reconnects to a new server by itself. It cannot always tell its file key, so a
-    // link goes through openFigma, which leaves the plugin running in the linked file only.
+    // link goes through openFigma, which returns the file it connected.
     let file: ConnectedFile | undefined;
     if (!match.startsWith("https://")) {
       for (let i = 0; i < 8 && !(file = await pickFile(match)); i++) await sleep(500);
     }
     if (!file) {
-      log(await openFigma({ file: match }, log));
-      file = await pickFile(match);
-      if (!file) throw new Error("the plugin is not running in a matching file");
+      const opened = await openFigma({ file: match }, log);
+      log(opened.summary);
+      file = opened.file;
+      if (!file) throw new Error("the plugin is not connected");
     }
     const { fileKey } = file;
     const run = async <T>(code: string, args?: Record<string, unknown>): Promise<T> => {

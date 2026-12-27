@@ -35,8 +35,11 @@ export async function connect(page: Page): Promise<PageSession> {
   let lastId = 0;
   const send: PageSession["send"] = (method, params = {}) =>
     new Promise((resolve) => {
-      pending.set(++lastId, resolve);
-      setTimeout(resolve, 5000).unref();
+      const timer = setTimeout(resolve, 5000);
+      pending.set(++lastId, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
       ws.send(JSON.stringify({ id: lastId, method, params }));
     });
   return {

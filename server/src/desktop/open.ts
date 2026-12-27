@@ -12,7 +12,7 @@ import {
   shellOpen,
   shortcut,
 } from "./figma.js";
-import { PLUGIN_NAME, upgradePlugin } from "./plugin.js";
+import { installPlugin, PLUGIN_NAME, pluginOutdated } from "./plugin.js";
 
 export interface OpenOptions {
   /** figma.com link, file key or part of the title; default: the visible design tab. */
@@ -42,50 +42,71 @@ async function until<T>(
   }
 }
 
+export interface Opened {
+  /** One line for the reader. */
+  summary: string;
+  /** The connected file; undefined for another plugin, or while no server can confirm it. */
+  file?: ConnectedFile;
+}
+
 /**
- * Makes sure Figma runs with the debug port and the wanted plugin runs in it. Does nothing when the
- * bridge plugin is already connected to the wanted file.
- * @returns A one-line summary.
+ * Makes sure Figma runs with the debug port and the wanted plugin runs in the wanted file. Does
+ * nothing when the bridge plugin is already connected there. Other files stay connected, except when
+ * another plugin starts, because it cannot run beside the bridge.
  */
 export async function openFigma(
   { file = "", plugin = PLUGIN_NAME, restart = false }: OpenOptions,
   log: Log
-): Promise<string> {
+): Promise<Opened> {
   const isBridge = plugin === PLUGIN_NAME;
   const linkKey = file.match(/^https:\/\/(?:www\.)?figma\.com\/(?:design|file)\/(\w+)/)?.[1];
-  const upgraded = upgradePlugin();
-  if (upgraded) log("updated the installed plugin to this version");
+  if (!linkKey && file.includes("://")) {
+    throw new Error("only figma.com/design links can be opened; pass part of the title instead");
+  }
+  const outdated = pluginOutdated();
 
   const attached = await connectedFiles();
   // The plugin cannot always tell its real file key, so a link only matches by restarting there.
-  const wanted = attached.filter(
-    (f) => f.fileKey === (linkKey ?? file) || f.fileName.includes(file)
-  );
-  if (isBridge && !restart && !upgraded && wanted.length > 0) {
-    return "already connected: " + names(wanted);
+  const wanted = attached.find((f) => f.fileKey === (linkKey ?? file) || f.fileName.includes(file));
+  if (isBridge && !restart && !outdated && wanted) {
+    return { summary: "already connected: " + name(wanted), file: wanted };
   }
 
   const started = await ensureFigma(log);
-  await closeBridge(attached, log);
   const page = await findPage(linkKey ?? file, linkKey, started);
-  await startPlugin(page, plugin);
-  if (!isBridge) return `started "${plugin}" in ${page.title}`;
-  if (!(await bridgeVersion())) {
-    return `started the plugin in ${page.title}; it connects once an MCP client runs the server`;
+  if (outdated) {
+    installPlugin();
+    log("updated the installed plugin to this version");
   }
+  // Close only what is in the way, and only now that the target is known to exist.
+  await closeBridge(isBridge ? attached.filter((f) => shows(page, f)) : attached, log);
+  const others = new Set((await connectedFiles()).map((f) => f.fileKey));
+  await startPlugin(page, plugin);
+  if (!isBridge) return { summary: `started "${plugin}" in ${page.title}` };
+  if (!(await bridgeVersion())) {
+    return {
+      summary: `started the plugin in ${page.title}; it connects once an MCP client runs the server`,
+    };
+  }
+  const arrival = async (): Promise<ConnectedFile | undefined> =>
+    (await connectedFiles()).find((f) => !others.has(f.fileKey));
   // A socket that is about to drop can look connected for a moment, so check twice.
   const connected = await until(async () => {
-    if ((await connectedFiles()).length === 0) return false;
+    if (!(await arrival())) return undefined;
     await sleep(1500);
-    const files = await connectedFiles();
-    return files.length > 0 && files;
+    return arrival();
   }, 30_000);
-  if (!connected) throw new Error("the plugin started but did not connect within 30s");
-  return "connected: " + names(connected);
+  if (!connected) {
+    throw new Error(`the plugin started in ${page.title} but did not connect within 30s`);
+  }
+  return { summary: "connected: " + name(connected), file: connected };
 }
 
-const names = (files: ConnectedFile[]): string =>
-  files.map((f) => `${f.fileName} (${f.fileKey})`).join(", ");
+const name = ({ fileName, fileKey }: ConnectedFile): string => `${fileName} (${fileKey})`;
+
+/** Whether a tab shows a connected file. Tab titles read "<file name> - Figma", with an en dash. */
+export const shows = (page: Pick<Page, "url" | "title">, file: ConnectedFile): boolean =>
+  page.url.includes(`/${file.fileKey}/`) || page.title.startsWith(`${file.fileName} \u2013 `);
 
 /** @returns Whether Figma had to be started. */
 async function ensureFigma(log: Log): Promise<boolean> {

@@ -1,10 +1,13 @@
-// Copies the built plugin into server/dist/plugin, so the npm package and a checkout both carry it.
+// Puts what the npm package needs from the rest of the repo into server/: the built plugin, the
+// README and the license.
 
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
-const plugin = path.resolve(import.meta.dirname, "../../plugin");
-const target = path.resolve(import.meta.dirname, "../dist/plugin");
+const root = path.resolve(import.meta.dirname, "../..");
+const plugin = path.join(root, "plugin");
+const server = path.join(root, "server");
+const target = path.join(server, "dist/plugin");
 
 if (!existsSync(path.join(plugin, "dist/code.js"))) {
   console.error("plugin/dist is missing; run `bun run build` in plugin/ first");
@@ -13,4 +16,7 @@ if (!existsSync(path.join(plugin, "dist/code.js"))) {
 mkdirSync(target, { recursive: true });
 for (const item of ["manifest.json", "dist"]) {
   cpSync(path.join(plugin, item), path.join(target, item), { recursive: true });
+}
+for (const file of ["README.md", "LICENSE.md"]) {
+  copyFileSync(path.join(root, file), path.join(server, file));
 }

@@ -18,7 +18,7 @@ export const pluginDir = path.join(
   "figma-mcp-bridge",
   "plugin"
 );
-const stamp = path.join(pluginDir, "version.txt");
+const STAMP = "version.txt";
 
 interface LocalFile {
   id: number;
@@ -48,7 +48,7 @@ export function pluginCurrent(): boolean {
 export function installPlugin(): void {
   mkdirSync(path.join(pluginDir, "dist"), { recursive: true });
   for (const file of FILES) copyFileSync(path.join(bundled, file), path.join(pluginDir, file));
-  writeFileSync(stamp, VERSION + "\n");
+  writeFileSync(path.join(pluginDir, STAMP), VERSION + "\n");
 }
 
 export function isNewer(candidate: string, installed: string): boolean {
@@ -56,13 +56,12 @@ export function isNewer(candidate: string, installed: string): boolean {
 }
 
 /**
- * Brings the installed plugin up to this package after an upgrade. Never replaces the same or a
+ * Whether this package carries a later plugin than the installed one. Never true for the same or a
  * later version, so a published server cannot undo a plugin installed from a checkout.
  */
-export function upgradePlugin(): boolean {
-  if (!existsSync(stamp) || !isNewer(VERSION, readFileSync(stamp, "utf8").trim())) return false;
-  installPlugin();
-  return true;
+export function pluginOutdated(dir = pluginDir): boolean {
+  const stamp = path.join(dir, STAMP);
+  return existsSync(stamp) && isNewer(VERSION, readFileSync(stamp, "utf8").trim());
 }
 
 /**
@@ -74,9 +73,13 @@ export function registerPlugin(settings: FigmaSettings, dir: string): boolean {
   const codePath = path.win32.join(dir, "dist", "code.js");
   const uiPath = path.win32.join(dir, "dist", "index.html");
   const files = (settings.localFileExtensions ??= []);
-  const manifest = files.find((file) => file.lastKnownPluginId === PLUGIN_ID);
+  const imports = files.flatMap((file) =>
+    file.lastKnownPluginId === PLUGIN_ID && file.fileMetadata.type === "manifest"
+      ? [{ id: file.id, ...file.fileMetadata }]
+      : []
+  );
 
-  if (manifest?.fileMetadata.type !== "manifest") {
+  if (imports.length === 0) {
     const id = Math.max(0, ...files.map((file) => file.id)) + 1;
     files.push(
       {
@@ -93,17 +96,14 @@ export function registerPlugin(settings: FigmaSettings, dir: string): boolean {
     return true;
   }
 
-  const { codeFileId, uiFileIds } = manifest.fileMetadata;
+  const targets = new Map<number, string>();
+  for (const { id, codeFileId, uiFileIds } of imports) {
+    targets.set(id, manifestPath).set(codeFileId, codePath);
+    for (const uiFileId of uiFileIds) targets.set(uiFileId, uiPath);
+  }
   let changed = false;
   for (const file of files) {
-    const target =
-      file === manifest
-        ? manifestPath
-        : file.id === codeFileId
-          ? codePath
-          : uiFileIds.includes(file.id)
-            ? uiPath
-            : file.manifestPath;
+    const target = targets.get(file.id) ?? file.manifestPath;
     if (file.manifestPath !== target) changed = true;
     file.manifestPath = target;
   }
@@ -117,7 +117,7 @@ export function readSettings(): FigmaSettings {
 }
 
 /** Figma must be closed: it rewrites this file on exit. */
-export function saveSettings(settings: FigmaSettings): void {
-  copyFileSync(settingsFile, settingsFile + ".bak");
-  writeFileSync(settingsFile, JSON.stringify(settings));
+export function saveSettings(settings: FigmaSettings, file = settingsFile): void {
+  copyFileSync(file, file + ".bak");
+  writeFileSync(file, JSON.stringify(settings));
 }

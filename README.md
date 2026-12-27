@@ -99,9 +99,9 @@ After `figma-mcp-bridge setup --apply`, nobody has to start the plugin by hand. 
 figma-mcp-bridge open                       # start Figma and the plugin; no-op when connected
 figma-mcp-bridge open "<link or title>"     # in a given file
 figma-mcp-bridge open --restart             # the plugin is stuck
-figma-mcp-bridge export                     # the open file as a zip an agent can read offline
+figma-mcp-bridge export                     # the open file as a zip an agent can read offline (needs run_script)
 figma-mcp-bridge export --page "Buttons"    # only the pages with that name
-figma-mcp-bridge call list_files            # any bridge tool, without an MCP client
+figma-mcp-bridge call list_files            # any bridge tool, while an AI session runs the bridge
 ```
 
 Figma has no API to launch a plugin, so the bridge clicks the Plugins menu through Figma's debug port. Setup patches Figma's `app.asar`, which otherwise blocks that port, and adds a separate `Figma (bridge)` shortcut that opens it. The everyday shortcut stays unchanged. While the port is open, any program on this machine can control the Figma session. Figma updates undo the patch; `open` applies it again. Details and repairs: [docs/figma-desktop.md](docs/figma-desktop.md).
@@ -346,35 +346,7 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 
 - `run_script` executes arbitrary JavaScript in the open file, so it is off unless the MCP server runs with `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1`. The code is the body of an async function with `figma` in scope, and its `return` value must be JSON-serializable. Code that calls `.remove()` is rejected unless `allowRemove: true` is passed; this guards against accidental deletions and is not a security boundary. The server stops waiting after 3 minutes, but a script stuck in a loop keeps the plugin busy until it is closed.
 
-### Instance and slot-content traps (plugin API 1.140)
-
-Verified on Figma desktop 126.13.5 with `@figma/plugin-typings` 1.140. The behaviors are
-Figma's, not the bridge's, but rediscovering them costs bulk-edit passes hours. Two node
-classes behave differently, and mixing them up is where edits get lost:
-
-- **Slot content** (children appended into a SLOT) is owned by the frame: geometry edits,
-  `resize`, reparenting and `remove()` all work. The node ids carry the instance prefix
-  (`I<instance>;<slotId>;<ownId>`), which makes them easy to mistake for sublayers.
-- **Instance sublayers** (children of an INSTANCE proper) are not editable geometry:
-  `resize()` is silently ignored (no error, no effect), `x`/`y` and `layoutPositioning`
-  throw "cannot be overridden in an instance", and `componentPropertyReferences` is
-  settable on component (variant) sublayers only. Only `HUG`/`FILL` sizing works there —
-  size the instance root, or draw the component at the natural size its instances keep.
-- `setComponentProperty` does not exist in this API. A per-instance nested swap is:
-  `swapComponent(component)` on the sublayer, then re-fetch the node before further
-  writes — the pre-swap reference goes stale and edits through it are lost.
-- Children appended into slot content render in flow, but an `ABSOLUTE`-pinned child of
-  slot content did not render at all (exports show empty space). Pin with layout instead:
-  a fixed-size column with `SPACE_BETWEEN` and a bottom row beats absolute positioning.
-- A `FILL` child on an auto-layout primary axis consumes all leftover space, so
-  `itemSpacing` and `SPACE_BETWEEN` read back as set but never engage. Use fixed-size
-  children plus `SPACE_BETWEEN`. Related: `FILL` requires the node to already sit in an
-  auto-layout parent, `HUG` is invalid on layout-NONE frames, `counterAxisAlignItems` has
-  no `STRETCH` value, and `Group.resize()` scales the children with the group.
-- After heavy slot edits, sublayer reads can go stale (children mirroring the parent
-  instance's name and size). `get_layout_tree` and exports of the containing frame are the
-  reliable reads; `exportAsync` on an INSTANCE node itself can serve a stale render after
-  slot-content edits, while the frame-level export is fresh.
+A script can also come from a file in the working directory (`codePath`), take input (`args`), start on a given page (`page`), and clean up after an error (`transaction: true` removes the nodes it created; edits to existing nodes stay). Figma behavior that costs time in bulk edits: [docs/plugin-api-traps.md](docs/plugin-api-traps.md).
 
 #### Enabling `run_script`
 
@@ -393,6 +365,10 @@ classes behave differently, and mixing them up is where edits get lost:
 ```
 
 If several AI tools run the bridge at the same time, set the variable in each of their configurations. Only one bridge process talks to Figma at a time, and it rejects `run_script` unless it was started with the variable.
+
+#### Offering fewer tools
+
+All tools together cost an AI tool about 30,000 tokens when it loads them at the start. Set `FIGMA_BRIDGE_TOOLS` to `core` in the same `env` to offer ten, about 3,000 tokens: `run_script`, which can do what most of the others do, plus `open_figma`, `list_files`, `get_metadata`, `get_selection`, `get_node`, `get_layout_tree`, `get_screenshot`, `save_screenshots` and `create_image`. Add single tools by name: `core,set_reactions`. `figma-mcp-bridge call` reaches every tool either way.
 
 ### What You Can Build
 
@@ -435,8 +411,6 @@ bun run format:check  # verify formatting without writing (useful in CI)
 
 ## Structure
 
-To work on the plugin, start with [plugin/AGENTS.md](plugin/AGENTS.md). It follows one request from the UI to its handler and explains where new tools go.
-
 ```
 Figma-MCP-Bridge/
 ├── plugin/   # Figma plugin (TypeScript/React)
@@ -453,6 +427,7 @@ Figma-MCP-Bridge/
         ├── node.ts       # Dynamic leader/follower role switching
         ├── election.ts   # Leader election & health monitoring
         ├── tools.ts      # MCP tool definitions
+        ├── toolset.ts    # FIGMA_BRIDGE_TOOLS: which tools are offered
         ├── desktop/      # Command line, and starting and setting up Figma desktop
         └── types.ts      # Shared types
 ```

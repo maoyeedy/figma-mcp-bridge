@@ -2082,7 +2082,7 @@ export const toolInputSchemas = {
       .boolean()
       .optional()
       .describe(
-        "On a throw, remove the nodes the script created, then report the error with rolledBack: n. Property edits on existing nodes are not undone."
+        "On a throw, remove the nodes the script created, then report the error with rolledBack: n. Edits and moves of existing nodes are not undone, and a created node that holds an existing one stays."
       ),
     allowRemove: z
       .boolean()
@@ -2440,7 +2440,7 @@ const rpcToArgs: Record<
   get_metadata: (_nodeIds, params) => ({ ...params }),
   get_design_context: (_nodeIds, params) => ({ ...params }),
   get_variable_defs: (_nodeIds, params) => ({ ...params }),
-  get_screenshot: (nodeIds, params) => ({ nodeIds, ...params }),
+  get_screenshot: (nodeIds, params) => ({ nodeIds, scale: 1, ...params }),
   set_node_visibility: (_nodeIds, params) => ({ ...params }),
   set_text_content: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   set_text_properties: (nodeIds, params) => ({

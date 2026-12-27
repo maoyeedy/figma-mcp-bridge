@@ -33,7 +33,7 @@ async function run(command: string, args: string[]): Promise<number> {
         options: { restart: { type: "boolean" }, plugin: { type: "string" } },
       });
       if (positionals.length > 1) throw new Error(`open takes one file\n\n${USAGE}`);
-      console.log(await openFigma({ file: positionals[0], ...values }, progress));
+      console.log((await openFigma({ file: positionals[0], ...values }, progress)).summary);
       return 0;
     }
     case "export": {

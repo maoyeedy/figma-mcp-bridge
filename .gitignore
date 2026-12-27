@@ -185,5 +185,7 @@ server/dist/
 # Local context
 context/
 
-# Fork (maoyeedy): local screenshot output
+# Fork (maoyeedy): local screenshot output, and copies made for the npm package
 .shots/
+/server/README.md
+/server/LICENSE.md

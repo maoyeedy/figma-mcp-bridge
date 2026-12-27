@@ -12,9 +12,14 @@ const installed = path.join(
 );
 if (!existsSync(installed)) fail("not installed yet; next: bun add -g figma-mcp-bridge");
 
+const dependencies = async (dir: string): Promise<string> =>
+  JSON.stringify((await Bun.file(path.join(dir, "package.json")).json()).dependencies);
+const changed = (await dependencies(server)) !== (await dependencies(installed));
+
 rmSync(path.join(installed, "dist"), { recursive: true, force: true });
 for (const item of ["dist", "package.json"]) {
   cpSync(path.join(server, item), path.join(installed, item), { recursive: true });
 }
+if (changed) run(["bun", "install", "--production"], installed);
 run(["figma-mcp-bridge", "setup", "--apply"]);
 console.log("next: reconnect figma-bridge in each MCP client; figma-mcp-bridge open --restart");

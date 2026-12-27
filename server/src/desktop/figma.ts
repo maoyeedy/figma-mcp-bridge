@@ -86,25 +86,40 @@ export function figmaRunning(): boolean {
   return /Figma\.exe/i.test(stdout ?? "");
 }
 
+export interface PortReport {
+  /** Processes that own the debug port, also when they no longer exist. */
+  owners: number[];
+  agents: { id: number; parent: number }[];
+}
+
 /**
  * Figma's font helper can outlive the Figma that started it and keep the inherited debug port, which
- * stops the next Figma from opening it. Ends only a helper whose dead parent owns the port; Figma
- * starts a new one.
+ * stops the next Figma from opening it. Only a helper whose dead parent owns the port is at fault.
+ */
+export function portBlockers({ owners, agents }: PortReport): number[] {
+  return agents.filter(({ parent }) => owners.includes(parent)).map(({ id }) => id);
+}
+
+/**
+ * Ends the font helpers that block the debug port; Figma starts a new one. Figma must be closed.
  * @returns Whether a helper was ended.
  */
 export function releaseDebugPort(): boolean {
   const script = [
-    `$owners = @(Get-NetTCPConnection -LocalPort ${CDP_PORT} -State Listen -ErrorAction SilentlyContinue).OwningProcess`,
-    "Get-CimInstance Win32_Process -Filter \"Name='figma_agent.exe'\"",
-    "| Where-Object { $owners -contains $_.ParentProcessId }",
-    "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }",
-  ];
-  const { stdout } = spawnSync(
+    `$owners = @(Get-NetTCPConnection -LocalPort ${CDP_PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.OwningProcess })`,
+    "$agents = @(Get-CimInstance Win32_Process -Filter \"Name='figma_agent.exe'\" | ForEach-Object { @{ id = [int]$_.ProcessId; parent = [int]$_.ParentProcessId } })",
+    "ConvertTo-Json -Compress -Depth 3 @{ owners = $owners; agents = $agents }",
+  ].join("; ");
+  const { status, stdout } = spawnSync(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script[0] + "; " + script.slice(1).join(" ")],
+    ["-NoProfile", "-NonInteractive", "-Command", script],
     { encoding: "utf8", windowsHide: true }
   );
-  return /\d/.test(stdout ?? "");
+  if (status !== 0) return false;
+  const report: PortReport = JSON.parse(stdout);
+  const blockers = portBlockers(report);
+  for (const id of blockers) process.kill(id);
+  return blockers.length > 0;
 }
 
 /** Browser name behind the debug port, or undefined when nothing answers. */

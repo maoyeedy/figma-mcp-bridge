@@ -85,13 +85,21 @@ export async function setup(apply: boolean, log: Log): Promise<number> {
       left++;
       log(`blocked ${what}: quit Figma first, from the tray icon too`);
     } else {
-      run();
-      log(`updated ${what}`);
+      // One step that fails, such as a patch that no longer fits, must not stop the others.
+      try {
+        run();
+        log(`updated ${what}`);
+      } catch (error) {
+        left++;
+        log(`failed  ${what}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   }
   if (left === 0) log("ok: Figma is set up; next: figma-mcp-bridge open");
   else if (apply)
-    log(`FAIL: ${left} blocked; next: quit Figma, then figma-mcp-bridge setup --apply`);
+    log(
+      `FAIL: ${left} not done; next: fix what is named above, then figma-mcp-bridge setup --apply`
+    );
   else log(`dry run: ${left} changes; next: figma-mcp-bridge setup --apply`);
   return left === 0 ? 0 : apply ? 1 : 2;
 }

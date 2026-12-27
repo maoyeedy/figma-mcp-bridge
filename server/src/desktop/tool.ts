@@ -20,13 +20,14 @@ export function registerDesktopTools(server: McpServer): void {
         .string()
         .optional()
         .describe(
-          "Menu name of another installed plugin to start instead. The bridge plugin is closed first, so call open_figma again to come back."
+          "Menu name of another installed plugin to start instead. This closes the bridge plugin in every file, so call open_figma again to come back."
         ),
     },
     async (options) => {
       const lines: string[] = [];
       try {
-        lines.push(await openFigma(options, (line) => lines.push(line)));
+        const { summary } = await openFigma(options, (line) => lines.push(line));
+        lines.push(summary);
         return { content: [{ type: "text", text: lines.join("\n") }] };
       } catch (error) {
         lines.push(error instanceof Error ? error.message : String(error));

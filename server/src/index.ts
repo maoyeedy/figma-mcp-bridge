@@ -6,6 +6,7 @@ import { Node } from "./node.js";
 import { Election } from "./election.js";
 import { registerDesktopTools } from "./desktop/tool.js";
 import { registerTools } from "./tools.js";
+import { registerSelected } from "./toolset.js";
 import { VERSION } from "./version.js";
 
 // Overridable so a fork/test instance can run beside a stock 1994 bridge
@@ -114,8 +115,10 @@ async function main(): Promise<void> {
     version: VERSION,
   });
 
-  registerTools(server, node, PORT);
-  registerDesktopTools(server);
+  registerSelected(server, process.env.FIGMA_BRIDGE_TOOLS, (target) => {
+    registerTools(target, node, PORT);
+    registerDesktopTools(target);
+  });
 
   console.error(`Starting MCP server (role: ${node.roleName})`);
 

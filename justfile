@@ -17,10 +17,10 @@ default:
 build:
     bun tools/build.ts
 
-# the gate: builds, type checks, prettier and the desktop tests
+# the gate: builds, type checks, prettier, server and plugin tests
 check:
     bun run check
-    bun test ./server/src/desktop
+    bun test ./server/src ./plugin/src/main
 
 # build, put this checkout behind the global figma-mcp-bridge command, refresh the plugin in Figma
 install: build

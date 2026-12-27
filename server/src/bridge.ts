@@ -150,7 +150,7 @@ export class Bridge {
 
     if (this.connections.size === 0) {
       throw new Error(
-        "No plugin connected. Call open_figma, or open a Figma file and run the bridge plugin."
+        `No plugin connected. ${process.platform === "win32" ? "Call open_figma, or open" : "Open"} a Figma file and run the bridge plugin.`
       );
     }
 

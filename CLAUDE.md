@@ -2,36 +2,50 @@
 
 Source of the npm package `figma-mcp-bridge`: MCP server, command line and Figma plugin in one. Using it needs no clone; this file is for changing it. Tasks run through `just` (`just --list`).
 
-## Layout
+- What this fork changes against upstream, and why: `docs/fork-vs-upstream.md`. Read it before a sync or before touching an upstream file, and update it when you add or drop a difference.
+- How setup and `open` treat Figma desktop, and repairs: `docs/figma-desktop.md`.
 
-- Server (tool schemas, descriptions, param plumbing): `server/src/schema.ts`, `server/src/tools.ts`.
-- Plugin (runs inside Figma): `plugin/src/main/`; read `plugin/AGENTS.md` before changing it. Node serialization: `plugin/src/main/document/serializeNode.ts`.
-- Fork-only code: `server/src/desktop/` (command line, `open_figma`, setup, library export), `server/scripts/`, `tools/`. How it behaves in Figma: `docs/figma-desktop.md`.
+## Where code goes
 
-## Fork
+- Fork-only, change freely: `server/src/desktop/` (command line, `open_figma`, setup, export), `server/src/toolset.ts`, `server/src/spillScreenshots.ts`, `plugin/src/main/runScriptSupport.ts`, `server/scripts/`, `tools/`, `docs/`.
+- Everything else is upstream's: hook in with one or two lines and put the code in a fork-only file, because each upstream line changed here can conflict in every later sync.
+- Request path: `server/src/tools.ts` (MCP) or `leader.ts` (`/rpc`) -> `bridge.ts` -> WebSocket -> `plugin/src/ui/App.tsx` -> `plugin/src/main/dispatch.ts` -> `registry.ts` -> one handler per domain folder.
+- The sandbox in `plugin/src/main/` alone can use the Figma Plugin API; it has no files and no network. The server alone reads and writes files, only inside its working directory.
 
-- Put new fork code in the fork-only folders and touch upstream files in one or two lines, because every upstream line changed here can conflict in `just sync --apply`.
-- In a sync conflict keep this fork's `name`, `version`, `repository` and `scripts` in `server/package.json`, and keep `.github/workflows/release.yml` deleted: `npm-publish.yml` publishes this fork through npm trusted publishing, so no token exists; an E404 on publish means npm does not trust that workflow (`npm trust list figma-mcp-bridge`).
-- Tag releases `fork-v<version>`; plain `v*` tags belong to upstream. Raise `version` in `server/package.json` with each release, because `open` updates the installed plugin only for a higher version.
-- `AGENTS.MD` holds upstream's contribution rules. Here they yield on tests (`server/src/desktop/` has its own) and on `package.json` edits.
+## Add or change a tool
 
-## Figma Plugin API docs
+First ask whether `run_script` already does it: a new tool costs every client tokens. A tool earns its place when it needs files, the Figma app, or a check that scripts keep getting wrong.
 
-- Before writing plugin code against an unfamiliar or version-sensitive API, run `just docs "query"`.
-- Authoritative for sync vs async under dynamic-page, event timing and deprecations; prefer it over memory whenever the claim is checkable.
-- Server-side-only changes do not need this.
+1. `server/src/schema.ts`: the zod input in `toolInputSchemas`, every field with `.describe()`, and its `rpcToArgs` mapper.
+2. `server/src/tools.ts`: `server.tool(...)` that forwards with `renderResponse(() => node.sendWithParams(...))`. The description is all the agent reads: name real result fields and limits.
+3. `plugin/src/main/<domain>/`: the handler. Return what changed, throw an `Error` naming the tool and node, never re-check what the schema enforces. Guards for FigJam and Design: `figma/editor.ts`.
+4. `plugin/src/main/registry.ts` as `read`, `session` or `write` (`write` is blocked in Dev Mode), plus the matching list in `registry.test.ts`.
+5. A row in the README table of its group. Add it to `CORE` in `toolset.ts` only when `run_script` cannot do it.
+
+- Before using an unfamiliar Plugin API, run `just docs "query"`: sync against async under dynamic-page and event timing are where memory is wrong. Then try it live, because the typings can be wrong too.
+
+## Test
+
+- Tests sit beside the code as `*.test.ts` (`bun:test`); `just check` runs all of them. A fake `figma` global for plugin code: `plugin/src/main/runScript.test.ts`.
+- Mocks do not show Figma's timing, tabs or menus: after a change to `server/src/desktop/` or `run_script`, run the real command on a file nobody works in.
+- Try writes on an empty page of a throwaway file and remove what you made.
 
 ## After a change
 
 - Run `just install`: it puts this checkout behind the global `figma-mcp-bridge` command and updates the plugin in Figma. Never use `bun link` or a checkout path in an MCP config, because every session on the machine shares that command.
-- Plugin change: `figma-mcp-bridge open --restart`, then retry the call.
-- Server change (tool descriptions included): ask the user to run `/mcp` and reconnect `figma-bridge`. The oldest running client owns port 1994, so its server version answers until that client restarts.
-- Verify with the smallest live call (`figma-mcp-bridge call`), then commit (Conventional Commits).
+- Plugin change: `figma-mcp-bridge open --restart`, then test with `figma-mcp-bridge call`.
+- Server change: ask the user to run `/mcp` and reconnect `figma-bridge`. The oldest running client owns port 1994, so its server version answers `/rpc` until that client restarts; `figma-mcp-bridge setup` prints that version.
 
-## Style
+## Sync and release
 
-- `run_script` and the read result shapes are contracts that scripts in other repos depend on, so extend rather than rename.
-- Errors surfaced by `run_script` are rewritten to script-relative `line:col` (a 2-line AsyncFunction offset is subtracted); keep that working when touching the error path.
+- `just sync` shows what upstream added; `--apply` merges it and settles the files this fork deleted and its fields in `server/package.json`. Resolve other conflicts by keeping upstream's code and putting the fork's hook back, then compare with `docs/fork-vs-upstream.md`: a hook lost in a merge often leaves the build green.
+- Before `just release`, raise `version` in `server/package.json`: `open` updates the installed plugin only for a higher version. Versions 1.0.0 and 1.0.1 are taken on npm.
+- Tags are `fork-v<version>`; plain `v*` tags belong to upstream.
+- `npm-publish.yml` publishes through npm trusted publishing, so no token exists. An E404 on publish means npm does not trust that workflow: `npm trust list figma-mcp-bridge`.
+
+## Contracts
+
+- Scripts in other repos depend on `run_script`, its `args`, `page`, `transaction` and `script line L:C` errors, and on the read result shapes: extend, never rename.
 
 ## Security decisions (2026-11-22)
 
