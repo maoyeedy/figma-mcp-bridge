@@ -11,7 +11,7 @@ Source of the npm package `figma-mcp-bridge`: MCP server, command line and Figma
 ## Fork
 
 - Put new fork code in the fork-only folders and touch upstream files in one or two lines, because every upstream line changed here can conflict in `just sync --apply`.
-- In a sync conflict keep this fork's `name`, `version`, `repository` and `scripts` in `server/package.json`, and keep `.github/workflows/release.yml` deleted: `npm-publish.yml` publishes this fork.
+- In a sync conflict keep this fork's `name`, `version`, `repository` and `scripts` in `server/package.json`, and keep `.github/workflows/release.yml` deleted: `npm-publish.yml` publishes this fork through npm trusted publishing, so no token exists; an E404 on publish means npm does not trust that workflow (`npm trust list figma-mcp-bridge`).
 - Tag releases `fork-v<version>`; plain `v*` tags belong to upstream. Raise `version` in `server/package.json` with each release, because `open` updates the installed plugin only for a higher version.
 - `AGENTS.MD` holds upstream's contribution rules. Here they yield on tests (`server/src/desktop/` has its own) and on `package.json` edits.
 

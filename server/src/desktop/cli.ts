@@ -10,7 +10,8 @@ const USAGE = `usage: figma-mcp-bridge [command]
   setup [--apply]                   check what Figma desktop needs for the bridge; --apply does it
   open [file] [--restart]           start Figma and the bridge plugin; no-op when connected
        [--plugin <name>]            start another plugin instead
-  export [file] [out.zip]           export a library for offline reading (default: ~/Downloads)
+  export [file] [out.zip]           export a design file for offline reading (default: ~/Downloads)
+         [--page <name>]            only the pages whose name contains this
   call <tool> [json] [-n ids] [-f fileKey]
                                     call one bridge tool on the running server
 
@@ -36,9 +37,19 @@ async function run(command: string, args: string[]): Promise<number> {
       return 0;
     }
     case "export": {
-      const { positionals } = parseArgs({ args, allowPositionals: true });
+      const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: { page: { type: "string" } },
+      });
       if (positionals.length > 2) throw new Error(`export takes a file and an output\n\n${USAGE}`);
-      console.log("wrote " + (await exportLibrary(positionals[0], positionals[1], progress)));
+      console.log(
+        "wrote " +
+          (await exportLibrary(
+            { file: positionals[0], target: positionals[1], ...values },
+            progress
+          ))
+      );
       return 0;
     }
     case "call":

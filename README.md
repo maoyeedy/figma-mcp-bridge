@@ -99,7 +99,8 @@ After `figma-mcp-bridge setup --apply`, nobody has to start the plugin by hand. 
 figma-mcp-bridge open                       # start Figma and the plugin; no-op when connected
 figma-mcp-bridge open "<link or title>"     # in a given file
 figma-mcp-bridge open --restart             # the plugin is stuck
-figma-mcp-bridge export                     # the open library as a zip an agent can read offline
+figma-mcp-bridge export                     # the open file as a zip an agent can read offline
+figma-mcp-bridge export --page "Buttons"    # only the pages with that name
 figma-mcp-bridge call list_files            # any bridge tool, without an MCP client
 ```
 

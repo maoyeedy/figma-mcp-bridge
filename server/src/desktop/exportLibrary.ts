@@ -323,14 +323,18 @@ const pickFile = async (match: string): Promise<ConnectedFile | undefined> => {
   return files[0];
 };
 
-/**
- * @param match - figma.com link or part of the title; default: the only open file.
- * @param target - Output zip; default: ~/Downloads/<file name>.zip.
- * @returns The path of the written zip.
- */
+export interface ExportOptions {
+  /** figma.com link or part of the title; default: the only open file. */
+  file?: string;
+  /** Output zip; default: ~/Downloads/<file name>.zip. */
+  target?: string;
+  /** Part of a page name; default: every page. */
+  page?: string;
+}
+
+/** @returns The path of the written zip. */
 export async function exportLibrary(
-  match = "",
-  target: string | undefined,
+  { file: match = "", target, page: pageName = "" }: ExportOptions,
   log: Log
 ): Promise<string> {
   let server: ChildProcess | undefined;
@@ -361,9 +365,15 @@ export async function exportLibrary(
       return (await call<{ result: T }>({ tool: "run_script", params, fileKey })).result;
     };
 
-    const { names, tokens, pages } = await run<Plan>(PLAN);
+    const { names, tokens, pages: allPages } = await run<Plan>(PLAN);
+    const pages = allPages.filter((p) => p.name.toLowerCase().includes(pageName.toLowerCase()));
+    if (pages.length === 0) {
+      throw new Error(
+        `no page matching "${pageName}"; pages: ${allPages.map((p) => p.name.trim()).join(", ")}`
+      );
+    }
     const local = new Set(pages.flatMap((p) => p.components.flatMap((c) => [c.id, ...c.variants])));
-    const name = slug(file.fileName, new Set());
+    const name = slug([file.fileName, pageName].filter(Boolean).join(" "), new Set());
     const dir = path.join(work, name);
     const save = (rel: string, data: string | Buffer): void => {
       mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
