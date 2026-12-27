@@ -1,0 +1,64 @@
+import { parseArgs } from "node:util";
+import { call, parseCall } from "./client.js";
+import { exportLibrary } from "./exportLibrary.js";
+import { openFigma } from "./open.js";
+import { setup } from "./setup.js";
+
+const USAGE = `usage: figma-mcp-bridge [command]
+
+  (none)                            run the MCP server on stdio
+  setup [--apply]                   check what Figma desktop needs for the bridge; --apply does it
+  open [file] [--restart]           start Figma and the bridge plugin; no-op when connected
+       [--plugin <name>]            start another plugin instead
+  export [file] [out.zip]           export a library for offline reading (default: ~/Downloads)
+  call <tool> [json] [-n ids] [-f fileKey]
+                                    call one bridge tool on the running server
+
+file is a figma.com link, a file key or part of the title.`;
+
+/** Progress goes to stderr, so stdout holds only the result. */
+const progress = (line: string): void => console.error(line);
+
+async function run(command: string, args: string[]): Promise<number> {
+  switch (command) {
+    case "setup": {
+      const { values } = parseArgs({ args, options: { apply: { type: "boolean" } } });
+      return setup(values.apply ?? false, console.log);
+    }
+    case "open": {
+      const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: { restart: { type: "boolean" }, plugin: { type: "string" } },
+      });
+      if (positionals.length > 1) throw new Error(`open takes one file\n\n${USAGE}`);
+      console.log(await openFigma({ file: positionals[0], ...values }, progress));
+      return 0;
+    }
+    case "export": {
+      const { positionals } = parseArgs({ args, allowPositionals: true });
+      if (positionals.length > 2) throw new Error(`export takes a file and an output\n\n${USAGE}`);
+      console.log("wrote " + (await exportLibrary(positionals[0], positionals[1], progress)));
+      return 0;
+    }
+    case "call":
+      console.log(JSON.stringify(await call(parseCall(args)), null, 1));
+      return 0;
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(USAGE);
+      return 0;
+    default:
+      throw new Error(`unknown command "${command}"\n\n${USAGE}`);
+  }
+}
+
+export async function runCli([command, ...args]: string[]): Promise<never> {
+  try {
+    process.exit(await run(command, args));
+  } catch (error) {
+    console.error("error: " + (error instanceof Error ? error.message : String(error)));
+    process.exit(1);
+  }
+}

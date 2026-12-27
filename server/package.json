@@ -1,6 +1,6 @@
 {
   "name": "figma-mcp-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server that bridges Figma plugin data to AI tools without hitting API rate limits",
   "type": "module",
   "bin": {
@@ -12,7 +12,8 @@
   ],
   "scripts": {
     "build": "tsc",
-    "prepublishOnly": "bun run build"
+    "bundle-plugin": "node scripts/bundle-plugin.mjs",
+    "prepack": "bun run build && bun run bundle-plugin"
   },
   "keywords": [
     "figma",

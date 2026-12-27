@@ -72,7 +72,16 @@ The `figma-mcp-bridge` command resolves from Bun's global bin directory, so it k
 
 ### 2. Add the Figma plugin
 
-Download the plugin from the [latest release](https://github.com/maoyeedy/figma-mcp-bridge/releases) page, then in Figma go to `Plugins > Development > Import plugin from manifest` and select the `manifest.json` file from the `plugin/` folder. The same plugin runs in Figma design files, Dev Mode (read-only), and FigJam boards.
+The package carries the plugin. On Windows, quit Figma and run:
+
+```bash
+figma-mcp-bridge setup          # shows what would change
+figma-mcp-bridge setup --apply
+```
+
+This imports the plugin into Figma and lets the bridge start Figma by itself; see [Starting Figma](#starting-figma-windows) for what it changes.
+
+On macOS, or to do it by hand, go to `Plugins > Development > Import plugin from manifest` in Figma and select `dist/plugin/manifest.json` in the installed package. The same plugin runs in Figma design files, Dev Mode (read-only), and FigJam boards.
 
 ### 3. Start using it 🎉
 
@@ -82,26 +91,19 @@ To work across multiple files, just open the plugin in each Figma file. The brid
 
 If you want to know more about how it works, read the [How it works](#how-it-works) section.
 
-## Restarting the plugin (Windows, optional)
+## Starting Figma (Windows)
 
-Figma has no launch API. `tools/relaunch-plugin/` closes and reopens the plugin
-through the Chrome DevTools Protocol, so a session recovers from "No plugin
-connected" without pressing anything.
+After `figma-mcp-bridge setup --apply`, nobody has to start the plugin by hand. Agents call the `open_figma` tool when no plugin is connected; the same works from a shell:
 
-1. `node tools/relaunch-plugin/setup.mjs` patches the installed `app.asar` and
-   adds a separate `Figma (bridge)` shortcut (`--check` reports without
-   writing). Re-run it after every Figma update; a new version folder ships an
-   unpatched asar. Scoop and Squirrel (winget / official installer) layouts
-   both resolve.
-2. Start Figma from `Figma (bridge)`, then `just relaunch` (or `just open`
-   when Figma is closed). `just connected` lists the files attached to the
-   bridge.
-3. Another installed plugin: `node tools/relaunch-plugin/relaunch.mjs --name
-"<plugin name>"`.
+```bash
+figma-mcp-bridge open                       # start Figma and the plugin; no-op when connected
+figma-mcp-bridge open "<link or title>"     # in a given file
+figma-mcp-bridge open --restart             # the plugin is stuck
+figma-mcp-bridge export                     # the open library as a zip an agent can read offline
+figma-mcp-bridge call list_files            # any bridge tool, without an MCP client
+```
 
-The everyday shortcut stays unpatched, so the debug port is only open while you
-work with the bridge. Why the patch is needed, and its caveats:
-`tools/relaunch-plugin/CLAUDE.md`.
+Figma has no API to launch a plugin, so the bridge clicks the Plugins menu through Figma's debug port. Setup patches Figma's `app.asar`, which otherwise blocks that port, and adds a separate `Figma (bridge)` shortcut that opens it. The everyday shortcut stays unchanged. While the port is open, any program on this machine can control the Figma session. Figma updates undo the patch; `open` applies it again. Details and repairs: [docs/figma-desktop.md](docs/figma-desktop.md).
 
 ## Available Tools
 
@@ -119,6 +121,7 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 
 | Tool                 | Description                                                            |
 | -------------------- | ---------------------------------------------------------------------- |
+| `open_figma`         | Start Figma and the plugin when none is connected (Windows)            |
 | `list_files`         | List all connected Figma files (supports multi-file workflows)         |
 | `get_metadata`       | Get file name, pages, and current page info                            |
 | `get_document`       | Get the current Figma page document tree                               |
@@ -416,30 +419,9 @@ Install the root dependencies once. This runs Husky's `prepare` script, which in
 cd figma-mcp-bridge && bun install
 ```
 
-#### 3. Build the server
+#### 3. Build and install
 
-```bash
-cd server && bun install && bun run build
-```
-
-#### 4. Build the plugin
-
-```bash
-cd plugin && bun install && bun run build
-```
-
-#### 5. Add the MCP server to your favourite AI tool
-
-For local development, add the following to your AI tool's MCP config:
-
-```json
-{
-  "figma-bridge": {
-    "command": "node",
-    "args": ["/path/to/figma-mcp-bridge/server/dist/index.js"]
-  }
-}
-```
+`just install` builds the plugin and the server, copies them over the globally installed package and updates the plugin in Figma, so your MCP configuration stays the same as for the release. `just build` only builds, and `just check` runs the whole gate. `bun add -g --force figma-mcp-bridge` brings the release back.
 
 ### Code style
 
@@ -470,6 +452,7 @@ Figma-MCP-Bridge/
         ├── node.ts       # Dynamic leader/follower role switching
         ├── election.ts   # Leader election & health monitoring
         ├── tools.ts      # MCP tool definitions
+        ├── desktop/      # Command line, and starting and setting up Figma desktop
         └── types.ts      # Shared types
 ```
 

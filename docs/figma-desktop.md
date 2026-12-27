@@ -1,73 +1,50 @@
-# Running Figma with the bridge
+# Figma desktop and the bridge
 
-Install, patch, launch and repair Figma desktop and the bridge plugin on Windows. Recipes run in this
-clone; from another repo use `just -f <clone>/justfile <recipe>`. How the launch scripts work
-inside: `tools/relaunch-plugin/CLAUDE.md`.
+How the bridge sets up, starts and repairs Figma desktop on Windows. Commands: `figma-mcp-bridge --help`.
 
-## Everyday
+## What setup changes
 
-| Want                                             | Run                                                                                                                     |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| Figma closed, or no plugin connected             | `just open` (starts Figma when closed, then the plugin)                                                                 |
-| Figma open, plugin gone or stuck                 | `just relaunch`                                                                                                         |
-| A given file when several are open               | `node tools/relaunch-plugin/relaunch.mjs --file "<title part or file key>"`                                             |
-| See what is attached                             | `just connected`                                                                                                        |
-| Unity UI Toolkit Connector instead of the bridge | `just connector`; `just relaunch` switches back                                                                         |
-| Library file to a zip for agents                 | `just export`, `just export "<title part>"` or `just export "<figma.com/design link>"` (starts and opens what it needs) |
+`figma-mcp-bridge setup` lists each item and its state; `--apply` does what is missing.
 
-- Run one plugin at a time: the bridge and the Unity connector stall each other.
-- `just connector` exits 1 even when it worked: the check only looks for the bridge.
-- `just open` and `just relaunch` confirm through the bridge server. With no MCP client running there
-  is no server, so they launch the plugin and still exit 1. `just export` starts its own server.
-- The restored tab must be a design file; an empty Figma gives exit 3.
-- Everything here needs Figma started from the "Figma (bridge)" shortcut, which opens debug port 9222.
-  The port gives any local process control of the Figma session, so go back to the normal shortcut
-  when done.
+| Item                                                     | Why                                                                                                                                    |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `resources/app.asar` of the newest Figma                 | Figma strips `--remote-debugging-port` from its command line. One switch name is changed, same length; `app.asar.bak` is the original. |
+| `Figma (bridge)` in the Start menu                       | Starts Figma with debug port 9222. The everyday shortcut stays without it.                                                             |
+| `%LOCALAPPDATA%/figma-mcp-bridge/plugin`                 | Figma keeps the absolute path of an imported plugin, so the plugin lives in one fixed folder.                                          |
+| `localFileExtensions` in `%APPDATA%/Figma/settings.json` | The same entries "Import plugin from manifest" writes. The old file is kept as `settings.json.bak`.                                    |
 
-- A link must be a file this account can open. For a `figma.com/community/...` page, click "Open in Figma"
-  first and use the link of the copy. A link closes the plugin in other open files.
+The first and last need Figma closed: it locks or rewrites those files.
 
-## First setup
+## What `open` does
 
-1. `just figma-install`: the team Figma build through winget, plus a pin against winget upgrades.
-   Figma still updates itself; a newer build is fine.
-2. `just build`: builds `server/dist` and `plugin/dist` for this checkout.
-3. In Figma: Plugins > Development > Import plugin from manifest > `plugin/manifest.json` in this clone.
-4. Install the server command on PATH: `bun add -g figma-mcp-bridge` (the published fork; `just link`
-   in `server/` links this checkout instead for live server edits).
-5. Register it user-wide in `~/.claude/skills/global/.mcp.json`, which every project and claude-compat
-   harness reads; a project `.mcp.json` entry of the same name overrides it:
+1. After a package upgrade, it updates the plugin folder. It never replaces the same or a later version.
+2. It stops here when the plugin is connected to the wanted file, unless `--restart` is given.
+3. When Figma is closed, it patches a new `app.asar` if Figma updated itself, ends a leftover `figma_agent.exe` that still holds port 9222, then starts the `Figma (bridge)` shortcut.
+4. It closes the running bridge plugin. This needs `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` on the server that owns port 1994.
+5. It brings the wanted design tab forward, because a background tab has no Plugins menu, and clicks Main menu > Plugins > Development > the plugin.
+6. It waits until the bridge server lists the plugin.
 
-   ```json
-   "figma-bridge": {
-     "type": "stdio",
-     "command": "figma-mcp-bridge",
-     "args": [],
-     "env": { "FIGMA_BRIDGE_ENABLE_RUN_SCRIPT": "1" }
-   }
-   ```
-
-6. `just patch` with Figma closed: writes the debug-port patch and the "Figma (bridge)" shortcut.
-   Optional; without it, start the plugin by hand (`Ctrl+Alt+P` runs the last plugin).
+- Run one plugin at a time: the bridge and the Unity UI Toolkit Connector stall each other. `open --plugin "Unity UI Toolkit Connector"` switches to it, and `open` switches back.
+- A `figma.com/community/...` page has no file to open: click "Open in Figma" there and use the link of the copy.
+- The debug port gives every local process control of the Figma session. A web page cannot reach it: the port rejects foreign `Host` headers and WebSocket origins. Start Figma from the everyday shortcut when you are not using the bridge.
+- Menus are clicked in the page because nothing else works: Figma ignores injected OS keys, browser shortcuts ignore keys sent through the port, and Quick Actions sends an unmatched name to Figma's AI.
 
 ## When it fails
 
-| Symptom                                                                                              | Cause                                                                                        | Fix                                                                           |
-| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Port 9222 never answers, right after a Figma update                                                  | The new version folder has an unpatched `app.asar`                                           | `just patch-check`, close Figma, `just patch`, `just open`                    |
-| `Figma is running without the CDP port`                                                              | Started from the normal shortcut                                                             | Quit Figma (below), `just open`                                               |
-| The same, but no Figma window is open                                                                | Figma stays in the tray after its window closes                                              | Quit it from the tray, or by PID (below)                                      |
-| Port 9222 never answers although the patch and the flag are there                                    | `figma_agent.exe` (Figma's font helper) outlived the previous Figma and still holds the port | End that one PID (below), restart Figma                                       |
-| `not in the Plugins menu`, and Development shows the plugin with a warning sign and "Plugin missing" | The clone moved; Figma keeps the old absolute path                                           | Import the manifest again, or edit the settings (below)                       |
-| Plugin launches but does not connect                                                                 | No bridge server                                                                             | Start an MCP client, or check `just connected`                                |
-| `run_script is disabled`                                                                             | The server that owns the port was started without the variable                               | Set `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` in every client's config, restart them |
-| Plugin dead after a bare `bun run build`                                                             | Hot reload fired while `dist/` was empty                                                     | `just relaunch`; build through `just`                                         |
+| Symptom                                   | Cause                                                                                                | Fix                                                                                        |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `Figma is running without the debug port` | Started from the everyday shortcut, or still in the tray after its window closed                     | Quit it from the tray icon, then `open`                                                    |
+| `did not open port 9222`                  | Another process inherited the port from an earlier Figma, or the first start after an update is slow | Run `open` again; if it repeats, find the holder (below), end that PID, quit Figma, `open` |
+| `port 9222 belongs to another program`    | A browser with the same debug port                                                                   | Close it                                                                                   |
+| `the debug-port patch does not fit`       | Figma changed its startup code                                                                       | Update the two strings in `server/src/desktop/figma.ts`                                    |
+| `is not in the Plugins menu`              | The import is missing or points at a moved folder                                                    | `figma-mcp-bridge setup`                                                                   |
+| `run_script is disabled`                  | The server that owns port 1994 was started without the variable                                      | Set `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` in every client's config, restart them              |
 
 ### Quit Figma
 
-Closing the window, or `taskkill` without `/F`, only hides Figma in the tray. With the debug port up,
-send `Browser.close` to the `webSocketDebuggerUrl` from `http://127.0.0.1:9222/json/version`. Otherwise
-use the tray icon. Force a PID only when no document window is open. Tabs come back on the next start.
+Closing the window, or `taskkill` without `/F`, only hides Figma in the tray. With the debug port up, send
+`Browser.close` to the `webSocketDebuggerUrl` from `http://127.0.0.1:9222/json/version`. Otherwise use the
+tray icon. Force a PID only when no document window is open. Tabs come back on the next start.
 
 ### Find what holds port 9222
 
@@ -77,14 +54,3 @@ The holder is then a child of that PID:
 ```powershell
 Get-CimInstance Win32_Process | Where-Object ParentProcessId -eq <pid> | Select-Object ProcessId, Name
 ```
-
-### Repair the plugin path in Figma's settings
-
-Imported plugins live in `%APPDATA%\Figma\settings.json` under `localFileExtensions`: one entry with
-`fileMetadata.type` `manifest`, and the `code` and `ui` entries its `codeFileId` and `uiFileIds` name.
-
-1. Quit Figma fully; it rewrites this file on exit.
-2. Copy `settings.json` as a backup.
-3. In those three entries change only the folder part of `manifestPath` to this clone. Keep the ids
-   and the escaped backslashes; other entries are leftovers of older imports.
-4. Check that the file still parses, then `just open`.

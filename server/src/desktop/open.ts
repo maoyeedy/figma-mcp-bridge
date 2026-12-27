@@ -1,0 +1,234 @@
+import { existsSync, readFileSync } from "node:fs";
+import { connect, listPages, type Page } from "./cdp.js";
+import { bridgeVersion, call, connectedFiles, type ConnectedFile } from "./client.js";
+import {
+  CDP_PORT,
+  debugPortOwner,
+  figmaRunning,
+  findFigma,
+  patchFigma,
+  patchState,
+  releaseDebugPort,
+  shellOpen,
+  shortcut,
+} from "./figma.js";
+import { PLUGIN_NAME, upgradePlugin } from "./plugin.js";
+
+export interface OpenOptions {
+  /** figma.com link, file key or part of the title; default: the visible design tab. */
+  file?: string;
+  /** Menu name of the plugin to start. */
+  plugin?: string;
+  /** Restart the bridge plugin although it is connected. */
+  restart?: boolean;
+}
+
+export type Log = (line: string) => void;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Polls until `probe` gives a truthy value; undefined after the timeout. */
+async function until<T>(
+  probe: () => Promise<T | undefined | false>,
+  timeoutMs: number,
+  everyMs = 500
+): Promise<T | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await probe();
+    if (value) return value;
+    if (Date.now() >= deadline) return undefined;
+    await sleep(everyMs);
+  }
+}
+
+/**
+ * Makes sure Figma runs with the debug port and the wanted plugin runs in it. Does nothing when the
+ * bridge plugin is already connected to the wanted file.
+ * @returns A one-line summary.
+ */
+export async function openFigma(
+  { file = "", plugin = PLUGIN_NAME, restart = false }: OpenOptions,
+  log: Log
+): Promise<string> {
+  const isBridge = plugin === PLUGIN_NAME;
+  const linkKey = file.match(/^https:\/\/(?:www\.)?figma\.com\/(?:design|file)\/(\w+)/)?.[1];
+  const upgraded = upgradePlugin();
+  if (upgraded) log("updated the installed plugin to this version");
+
+  const attached = await connectedFiles();
+  // The plugin cannot always tell its real file key, so a link only matches by restarting there.
+  const wanted = attached.filter(
+    (f) => f.fileKey === (linkKey ?? file) || f.fileName.includes(file)
+  );
+  if (isBridge && !restart && !upgraded && wanted.length > 0) {
+    return "already connected: " + names(wanted);
+  }
+
+  const started = await ensureFigma(log);
+  await closeBridge(attached, log);
+  const page = await findPage(linkKey ?? file, linkKey, started);
+  await startPlugin(page, plugin);
+  if (!isBridge) return `started "${plugin}" in ${page.title}`;
+  if (!(await bridgeVersion())) {
+    return `started the plugin in ${page.title}; it connects once an MCP client runs the server`;
+  }
+  // A socket that is about to drop can look connected for a moment, so check twice.
+  const connected = await until(async () => {
+    if ((await connectedFiles()).length === 0) return false;
+    await sleep(1500);
+    const files = await connectedFiles();
+    return files.length > 0 && files;
+  }, 30_000);
+  if (!connected) throw new Error("the plugin started but did not connect within 30s");
+  return "connected: " + names(connected);
+}
+
+const names = (files: ConnectedFile[]): string =>
+  files.map((f) => `${f.fileName} (${f.fileKey})`).join(", ");
+
+/** @returns Whether Figma had to be started. */
+async function ensureFigma(log: Log): Promise<boolean> {
+  const owner = await debugPortOwner();
+  if (owner) {
+    if (/figma/i.test(owner)) return false;
+    throw new Error(`port ${CDP_PORT} belongs to another program (${owner}); close it and retry`);
+  }
+  if (process.platform !== "win32") {
+    throw new Error(`start Figma with --remote-debugging-port=${CDP_PORT}, then retry`);
+  }
+  if (figmaRunning()) {
+    throw new Error(
+      "Figma is running without the debug port. Ask the user to quit it, from the tray icon too, then retry"
+    );
+  }
+  const figma = findFigma();
+  if (!figma) throw new Error("Figma desktop is not installed; set FIGMA_BIN if it is elsewhere");
+  if (!existsSync(shortcut)) {
+    throw new Error(
+      "Figma is not set up for the bridge; run `figma-mcp-bridge setup --apply` once"
+    );
+  }
+  // A Figma update brings a new, unpatched app folder. The user agreed to the patch in setup.
+  if (patchState(readFileSync(figma.asar)) !== "patched") {
+    patchFigma(figma);
+    log(`patched Figma ${figma.version} after its update`);
+  }
+  if (releaseDebugPort()) log("ended a leftover figma_agent.exe that held the debug port");
+  shellOpen(shortcut);
+  log(`started Figma ${figma.version}`);
+  if (!(await until(debugPortOwner, 90_000))) {
+    throw new Error(
+      `Figma did not open port ${CDP_PORT} within 90s; see "When it fails" in https://github.com/maoyeedy/figma-mcp-bridge/blob/main/docs/figma-desktop.md`
+    );
+  }
+  return true;
+}
+
+/**
+ * Figma has no outside API to close a plugin, so each one closes itself. The delay lets the
+ * run_script reply leave before the socket goes down.
+ */
+async function closeBridge(files: ConnectedFile[], log: Log): Promise<void> {
+  for (const { fileKey, fileName } of files) {
+    const code = "setTimeout(() => figma.closePlugin(), 300); return 'closing';";
+    try {
+      await call({ tool: "run_script", params: { code }, fileKey }, 5000);
+      log(`closed the plugin in ${fileName}`);
+    } catch (error) {
+      log(`could not close the plugin in ${fileName}: ${String(error)}`);
+    }
+  }
+  if (files.length > 0) {
+    await until(async () => (await connectedFiles()).length === 0, 10_000, 250);
+  }
+}
+
+async function isVisible(page: Page): Promise<boolean> {
+  const session = await connect(page);
+  try {
+    return (await session.evaluate("document.visibilityState")) === "visible";
+  } finally {
+    session.close();
+  }
+}
+
+/** Finds the wanted design tab and brings it forward: a background tab has no Plugins menu. */
+async function findPage(
+  match: string,
+  linkKey: string | undefined,
+  started: boolean
+): Promise<Page> {
+  // A restored tab keeps a /file/ link and an empty title until it is first shown.
+  const candidates = async (): Promise<Page[]> =>
+    (await listPages()).filter(
+      ({ url, title }) =>
+        /figma\.com\/(design|file)\//.test(url) && (url.includes(match) || title.includes(match))
+    );
+  // After a start the last active tab comes back by itself, so do not switch away from it early.
+  const showAfter = Date.now() + (linkKey || !started ? 0 : 10_000);
+  let shown = false;
+  const page = await until(
+    async () => {
+      const pages = await candidates();
+      for (const candidate of pages) {
+        if (candidate.url.includes("/design/") && (await isVisible(candidate))) return candidate;
+      }
+      const key = linkKey ?? pages[0]?.url.match(/\/(?:design|file)\/(\w+)/)?.[1];
+      if (key && !shown && Date.now() >= showAfter) {
+        shown = true;
+        shellOpen(`figma://design/${key}`);
+      }
+      return undefined;
+    },
+    started ? 60_000 : 20_000
+  );
+  if (page) return page;
+  throw new Error(
+    `no design file${match && ` matching "${match}"`} is open in Figma; pass its figma.com link`
+  );
+}
+
+/**
+ * Clicks Main menu > Plugins (> Development) > plugin over the debug port. There is no launch API,
+ * injected OS keys are ignored, and Quick Actions would send an unmatched name to Figma's AI.
+ */
+async function startPlugin(page: Page, plugin: string): Promise<void> {
+  const session = await connect(page);
+  const click = async (element: string, timeoutMs: number): Promise<boolean> => {
+    const expression = `(() => { const e = ${element}; e?.click(); return !!e; })()`;
+    const clicked = async (): Promise<boolean> => (await session.evaluate(expression)) === true;
+    return (await until(clicked, timeoutMs, 100)) ?? false;
+  };
+  const item = (name: string): string =>
+    `[...document.querySelectorAll('[role^=menuitem]')].find((e) => e.getClientRects().length && e.innerText.trim().split("\\n")[0] === ${JSON.stringify(name)})`;
+  const closeMenus = async (): Promise<void> => {
+    const key = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+    for (let i = 0; i < 3; i++) {
+      for (const type of ["keyDown", "keyUp"]) {
+        await session.send("Input.dispatchKeyEvent", { type, ...key });
+      }
+    }
+  };
+  const attempt = async (): Promise<string> => {
+    await session.send("Page.bringToFront");
+    await closeMenus();
+    if (!(await click(`document.querySelector('button[aria-label="Main menu"]')`, 20_000))) {
+      return "Figma's main menu was not found";
+    }
+    if (!(await click(item("Plugins"), 3000))) return "the Plugins menu was not found";
+    if (await click(item(plugin), 1000)) return "";
+    if (!(await click(item("Development"), 3000))) return "the Development menu was not found";
+    if (await click(item(plugin), 3000)) return "";
+    return `"${plugin}" is not in the Plugins menu; run \`figma-mcp-bridge setup\` to check the bridge plugin`;
+  };
+
+  try {
+    let problem = "";
+    for (let i = 0; i < 3; i++) if (!(problem = await attempt())) return;
+    await closeMenus();
+    throw new Error(problem);
+  } finally {
+    session.close();
+  }
+}

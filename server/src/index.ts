@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { Node } from "./node.js";
 import { Election } from "./election.js";
+import { registerDesktopTools } from "./desktop/tool.js";
 import { registerTools } from "./tools.js";
 import { VERSION } from "./version.js";
 
@@ -59,6 +60,11 @@ function resolveHost(): string {
 const HOST = resolveHost();
 
 async function main(): Promise<void> {
+  if (process.argv.length > 2) {
+    const { runCli } = await import("./desktop/cli.js");
+    return runCli(process.argv.slice(2));
+  }
+
   const node = new Node(PORT, HOST);
   const election = new Election(PORT, node);
   await election.start();
@@ -109,6 +115,7 @@ async function main(): Promise<void> {
   });
 
   registerTools(server, node, PORT);
+  registerDesktopTools(server);
 
   console.error(`Starting MCP server (role: ${node.roleName})`);
 

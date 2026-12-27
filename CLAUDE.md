@@ -1,16 +1,19 @@
-# figma-mcp-bridge -- plugin and server development
+# figma-mcp-bridge -- fork development
 
-> This repo is the source of the local `figma-bridge` MCP. It is code only.
-> The user's Figma design jobs live in `./workspace` (git-excluded, own
-> `CLAUDE.md`);
+Source of the npm package `figma-mcp-bridge`: MCP server, command line and Figma plugin in one. Using it needs no clone; this file is for changing it. Tasks run through `just` (`just --list`).
 
 ## Layout
 
 - Server (tool schemas, descriptions, param plumbing): `server/src/schema.ts`, `server/src/tools.ts`.
-- Plugin (runs inside Figma, single `handleRequest`): `plugin/src/main/code.ts`; node serialization: `plugin/src/main/serializer.ts`.
-- Installing, launching and repairing Figma and the plugin: `docs/figma-desktop.md`; read it when a launch fails.
-- Library export (`just export`): `tools/export-library/export.mjs`, a `run_script` client over `/rpc`; needs no server or plugin change.
-- Build with `just` (server + plugin); verify with `just check`. There are no tests. Never run `just sync`: it checks out the upstream tag.
+- Plugin (runs inside Figma): `plugin/src/main/`; read `plugin/AGENTS.md` before changing it. Node serialization: `plugin/src/main/document/serializeNode.ts`.
+- Fork-only code: `server/src/desktop/` (command line, `open_figma`, setup, library export), `server/scripts/`, `tools/`. How it behaves in Figma: `docs/figma-desktop.md`.
+
+## Fork
+
+- Put new fork code in the fork-only folders and touch upstream files in one or two lines, because every upstream line changed here can conflict in `just sync --apply`.
+- In a sync conflict keep this fork's `name`, `version`, `repository` and `scripts` in `server/package.json`, and keep `.github/workflows/release.yml` deleted: `npm-publish.yml` publishes this fork.
+- Tag releases `fork-v<version>`; plain `v*` tags belong to upstream. Raise `version` in `server/package.json` with each release, because `open` updates the installed plugin only for a higher version.
+- `AGENTS.MD` holds upstream's contribution rules. Here they yield on tests (`server/src/desktop/` has its own) and on `package.json` edits.
 
 ## Figma Plugin API docs
 
@@ -20,15 +23,14 @@
 
 ## After a change
 
-- Plugin rebuild: always through `just` (`just build-plugin`, `just build`, `just check`), which restarts the plugin afterwards; a bare `bun run build` leaves it dead. No `/mcp` reconnect needed.
-- On any `No plugin connected` (after a rebuild or otherwise), run `just relaunch` (a full restart) right away and retry the call; do not wait or sleep. `just connected` shows what is attached.
-- Server rebuild (anything under `server/`, including tool descriptions): ask the user to run `/mcp` and reconnect `figma-bridge`. Claude Code itself does not restart. ToolSearch may still show the old schema; the new params work anyway.
-- Verify with the smallest live call, then commit (Conventional Commits).
-- Claude Code and OpenCode launch the same server; after changing its launch command, update both and run `just mcp-check`.
+- Run `just install`: it puts this checkout behind the global `figma-mcp-bridge` command and updates the plugin in Figma. Never use `bun link` or a checkout path in an MCP config, because every session on the machine shares that command.
+- Plugin change: `figma-mcp-bridge open --restart`, then retry the call.
+- Server change (tool descriptions included): ask the user to run `/mcp` and reconnect `figma-bridge`. The oldest running client owns port 1994, so its server version answers until that client restarts.
+- Verify with the smallest live call (`figma-mcp-bridge call`), then commit (Conventional Commits).
 
 ## Style
 
-- Keep patches small and additive; `run_script` and the read result shapes are contracts that `workspace/run_script/*.js` depends on, so extend rather than rename.
+- `run_script` and the read result shapes are contracts that scripts in other repos depend on, so extend rather than rename.
 - Errors surfaced by `run_script` are rewritten to script-relative `line:col` (a 2-line AsyncFunction offset is subtracted); keep that working when touching the error path.
 
 ## Security decisions (2026-11-22)
@@ -39,7 +41,7 @@ Yes:
 
 - Bind the leader to `127.0.0.1`; a non-loopback `FIGMA_BRIDGE_HOST` requires `FIGMA_BRIDGE_ALLOW_REMOTE=1` and logs a warning (README, "The MCP Server").
 - Keep `run_script` off in the server code and on in our own client configs (`FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1`), the shared `mcp` catalog entry included, because our Figma work depends on it.
-- Keep the CDP debug flag off the everyday Figma shortcut; `tools/relaunch-plugin/setup.mjs` owns the patched `app.asar`, the separate `Figma (bridge)` shortcut, and re-running after an update.
+- Keep the debug flag off the everyday Figma shortcut. `setup --apply` is the user's consent to the `app.asar` patch, and `open` may renew the patch only while the `Figma (bridge)` shortcut exists.
 - Let the service live only as long as an MCP client runs; no daemon and no background listener.
 
 No:
