@@ -43,6 +43,7 @@ First ask whether `run_script` already does it: a new tool costs every client to
 - Before `just release`, raise `version` in `server/package.json`: `open` updates the installed plugin only for a higher version. Versions 1.0.0 and 1.0.1 are taken on npm.
 - Tags are `fork-v<version>`; plain `v*` tags belong to upstream.
 - `npm-publish.yml` publishes through npm trusted publishing, so no token exists. An E404 on publish means npm does not trust that workflow: `npm trust list figma-mcp-bridge`.
+- Naming, publishing and releasing npm packages: `~/.claude/docs/npm.md`.
 
 ## Contracts
 
