@@ -27,3 +27,8 @@ classes behave differently, and mixing them up is where edits get lost:
   instance's name and size). `get_layout_tree` and exports of the containing frame are the
   reliable reads; `exportAsync` on an INSTANCE node itself can serve a stale render after
   slot-content edits, while the frame-level export is fresh.
+
+## Layout and grid host properties
+
+- `GridTrackSize` properties (`type`, `value`) are non-configurable host accessors: `delete tracks[i].value` throws `"could not delete property"`. Set `tracks[i].type = "HUG"` (Figma keeps `value: 1` on HUG tracks) and assign `.value` only for `FIXED`/`FLEX`. Set `gridAutoTracks = "NONE"` before setting `gridRowCount`/`gridRowSizes`.
+- Iconify SVGs default to `width="1em" height="1em"` (imported at 12 px); pass explicit width/height to `create_svg` or request Iconify with `?width=24&height=24` (the tool already requests 24 px by default).

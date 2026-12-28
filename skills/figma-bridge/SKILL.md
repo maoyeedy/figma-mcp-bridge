@@ -1,6 +1,7 @@
 ---
 name: figma-bridge
 description: Control Figma via MCP bridge (figma-mcp-bridge) and run_script. Use for Figma design edits, tokens, variables, components, auto layout, FigJam, screenshots and Plugin API recipes.
+disable-model-invocation: false
 ---
 
 # figma-bridge
@@ -21,6 +22,11 @@ Reference recipes live in `recipes/` next to this file; index with args and retu
      `{ "create": "design" }` (Design), or CLI `figma-mcp-bridge open --new board` / `open --new design`.
      It opens Figma's official `figma://<kind>/new` deep link, finds the new tab by CDP URL diff and
      runs the plugin in it. `create` and `file` are mutually exclusive.
+   - Need canvas layers visible to desktop accessibility tools? Pass `adaptForScreenReader: true` to
+     `open_figma` (or `figma-mcp-bridge open --adapt-for-screen-reader`). It turns on Figma's Mirror DOM
+     (`Adapt content for screen readers`) in memory only for that tab's session -- never saved to the
+     account or localStorage, resets on reload. Pass `false` to turn it off. For normal canvas reads
+     prefer `get_layout_tree` / `run_script` (Mirror DOM only exposes a small window around selection).
    - New files are unsaved drafts (`fileKey` starts with `unsaved-` until Ctrl+S in Figma, while the
      URL has `localFileKey=LOCAL_...`). Always use the `fileKey` returned by `open_figma` or
      `list_files` for later calls -- never guess by `Untitled` title or the URL key alone.
@@ -46,7 +52,7 @@ Full tool schemas cost ~30,000 tokens per session; `FIGMA_BRIDGE_TOOLS: "core"` 
 tokens for 10 MCP tools:
 
 - `run_script`: your main multi-step read/write engine via `codePath` + `args` (bundled recipes below).
-- `open_figma`: start Figma + bridge plugin when disconnected, or create a new file (`create: "board" | "design"`).
+- `open_figma`: start Figma + bridge plugin when disconnected, create a new file (`create: "board" | "design"`), or toggle session-only Mirror DOM (`adaptForScreenReader`).
 - `list_files`: connected files and their `fileKey`s.
 - `get_metadata`: pages, current page, file info -- cheap orientation before touching anything.
 - `get_selection`: what the user has selected right now (ids, types, names).
