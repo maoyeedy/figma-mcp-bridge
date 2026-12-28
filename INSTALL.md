@@ -9,7 +9,7 @@ You are an agent installing `figma-mcp-bridge` for your user. Do this yourself r
 
 ## 2. Install the package
 
-The published npm package `figma-mcp-bridge` is the standalone Windows fork from v0.2.1 (not upstream's old fork). Pick one way to run the CLI/MCP binary (it runs on plain Node, no Bun needed at runtime):
+Pick one way to run the CLI/MCP binary (it runs on plain Node, no Bun needed at runtime):
 
 - Global (best for MCP configs so they use a stable command path):
   - `npm install -g figma-mcp-bridge` or `bun add -g figma-mcp-bridge`
@@ -61,7 +61,8 @@ If you cannot reconnect this MCP server from your own session, tell the user to 
 The skill teaches the agent to use `run_script` and bundled recipes safely.
 
 - Preferred (works with any agent harness `skills` supports): run `npx skills add maoyeedy/figma-mcp-bridge --skill figma-bridge -g -y` (or without `-g` for a project-only install). For non-interactive selection of a specific agent, pass `-a <agent>` (e.g. `-a claude-code`).
-- Manual fallback (also works without npx): fetch `https://github.com/maoyeedy/figma-mcp-bridge/archive/refs/heads/main.zip`, extract `skills/figma-bridge/` (containing `SKILL.md` and `recipes/`) into the client's skills directory (for Claude Code `~/.claude/skills/figma-bridge`, for Codex `~/.codex/skills/figma-bridge`). Never replace an existing skill folder unless the user asks or you overwrite only files from this skill.
+- If you installed the npm package globally (`npm install -g` or `bun add -g`), it also ships `dist/skills/figma-bridge/` next to `package.json` in the global package folder (locate with `npm root -g`). Copy that `figma-bridge` folder into the client's skills directory (`~/.claude/skills/figma-bridge` for Claude Code, `~/.codex/skills/figma-bridge` for Codex). This works offline and matches the exact npm version.
+- Manual fallback without global install: fetch `https://github.com/maoyeedy/figma-mcp-bridge/archive/refs/heads/main.zip` and extract `skills/figma-bridge/` the same way. Never clobber unrelated files in an existing skill folder.
 
 ## 6. Verify
 

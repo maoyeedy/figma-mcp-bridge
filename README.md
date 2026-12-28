@@ -18,7 +18,7 @@ Manual install (`npm install -g` or `npx`, MCP config, skill via `npx skills add
 
 ## Reference
 
-- CLI and repair reference: [`docs/cli.md`](docs/cli.md) or `figma-mcp-bridge --help`.
-- Development: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+- CLI and repair reference: [`docs/cli.md`](https://github.com/maoyeedy/figma-mcp-bridge/blob/main/docs/cli.md) or `figma-mcp-bridge --help`.
+- Development: [`docs/DEVELOPMENT.md`](https://github.com/maoyeedy/figma-mcp-bridge/blob/main/docs/DEVELOPMENT.md).
 
-Independently maintained from v0.3.0. Based on [gethopp/figma-mcp-bridge](https://github.com/gethopp/figma-mcp-bridge) (GETHOPP LTD, MIT), with `html-figma` and other credits in [`CREDITS.md`](./CREDITS.md); see [`LICENSE.md`](./LICENSE.md).
+Independently maintained from v0.3.0. Based on [gethopp/figma-mcp-bridge](https://github.com/gethopp/figma-mcp-bridge) (GETHOPP LTD, MIT), with `html-figma` and other credits in [`CREDITS.md`](https://github.com/maoyeedy/figma-mcp-bridge/blob/main/CREDITS.md); see [`LICENSE.md`](./LICENSE.md).

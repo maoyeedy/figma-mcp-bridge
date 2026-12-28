@@ -1,7 +1,7 @@
 {
   "name": "figma-mcp-bridge",
-  "version": "0.3.0",
-  "description": "Windows-focused MCP server and CLI that bridge Figma Desktop and FigJam to AI agents",
+  "version": "0.3.1",
+  "description": "MCP server, plugin and CLI that let AI agents read and edit Figma Design files and FigJam boards in Figma Desktop on Windows 10/11, without Figma REST API rate limits",
   "type": "module",
   "packageManager": "bun@1.5.0",
   "bin": {
