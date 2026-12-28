@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { connectCdp } from "./cdp.ts";
 import type { SessionLedger, TrackedArtifacts } from "./types.ts";
+import { canonicalFigmaUrl, sameFigmaDocument } from "./url.ts";
 
 const execFileAsync = promisify(execFile);
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -490,7 +491,11 @@ export function trackArtifacts(
     artifacts.targetIds,
     (id) => !baselineTargets.has(id)
   );
-  ledger.tracked.urls = merge(ledger.tracked.urls, artifacts.urls, (u) => !baselineUrls.has(u));
+  const baselineCanonicalUrls = new Set(ledger.baseline.urls.map(canonicalFigmaUrl));
+  ledger.tracked.urls = merge(ledger.tracked.urls, artifacts.urls, (u) => {
+    if (baselineUrls.has(u)) return false;
+    return !baselineCanonicalUrls.has(canonicalFigmaUrl(u));
+  });
   ledger.tracked.nodeIds = merge(ledger.tracked.nodeIds, artifacts.nodeIds, () => true);
   ledger.tracked.pages = merge(ledger.tracked.pages, artifacts.pages, () => true);
   ledger.tracked.bridgeServerPids = [
@@ -584,7 +589,7 @@ export function planSessionClean(
   // Bridge `unsaved-...` keys belong to unsaved local drafts, but their tab URL may already
   // carry a real `/design/<key>` or `/board/<key>` key that Figma's /api/files_batch CAN trash.
   const fileKeysFromUrls = ledger.tracked.urls
-    .filter((u) => !ledger.baseline.urls.includes(u))
+    .filter((u) => !ledger.baseline.urls.some((bu) => sameFigmaDocument(u, bu)))
     .map(
       (u) =>
         /https?:\/\/[^/]*figma\.com\/(?:design|board|file)\/([A-Za-z0-9]{10,})(?:[/?]|$)/.exec(
@@ -596,7 +601,9 @@ export function planSessionClean(
     ...new Set([...nonBaselineFiles.filter((k) => !k.startsWith("unsaved-")), ...fileKeysFromUrls]),
   ];
   const targetIds = [...new Set(ledger.tracked.targetIds)];
-  const urls = [...new Set(ledger.tracked.urls)].filter((u) => !ledger.baseline.urls.includes(u));
+  const urls = [...new Set(ledger.tracked.urls)].filter(
+    (u) => !ledger.baseline.urls.some((bu) => sameFigmaDocument(u, bu))
+  );
   const pids = [...new Set(ledger.tracked.bridgeServerPids)].filter(
     (pid) => pid !== ledger.baseline.port1994Pid
   );
@@ -604,25 +611,7 @@ export function planSessionClean(
 }
 
 function urlMatchesTracked(candidateUrl: string, trackedUrls: string[]): boolean {
-  const localFileKey = (() => {
-    try {
-      return new URL(candidateUrl).searchParams.get("localFileKey");
-    } catch {
-      return null;
-    }
-  })();
-  for (const tracked of trackedUrls) {
-    if (candidateUrl === tracked) return true;
-    if (localFileKey) {
-      try {
-        const parsed = new URL(tracked);
-        if (parsed.searchParams.get("localFileKey") === localFileKey) return true;
-      } catch {
-        // non-URL tracked string: exact match already checked
-      }
-    }
-  }
-  return false;
+  return trackedUrls.some((tracked) => sameFigmaDocument(candidateUrl, tracked));
 }
 
 export interface CleanSummary {

@@ -13,6 +13,7 @@ import {
   shortcut,
 } from "./figma.js";
 import { installPlugin, PLUGIN_NAME, pluginOutdated } from "./plugin.js";
+import { setMirrorDomForFile } from "./mirror.js";
 
 export interface OpenOptions {
   /** figma.com link (design or FigJam board), key or part of the title; default: the visible tab. */
@@ -23,6 +24,12 @@ export interface OpenOptions {
   plugin?: string;
   /** Restart the bridge plugin although it is connected. */
   restart?: boolean;
+  /**
+   * Turn on Figma's canvas Mirror DOM ('Adapt content for screen readers') in memory only
+   * (`scope: "SESSION"`) on the target file's tab, so canvas layers appear in CDP accessibility trees.
+   * Never persists to localStorage or the Figma account; resets on tab reload.
+   */
+  adaptForScreenReader?: boolean;
 }
 
 export type Log = (line: string) => void;
@@ -58,8 +65,26 @@ export interface Opened {
  * nothing when the bridge plugin is already connected there. Other files stay connected, except when
  * another plugin starts, because it cannot run beside the bridge.
  */
+async function applyAdaptForScreenReader(
+  file: ConnectedFile | undefined,
+  url: string | undefined,
+  enabled: boolean,
+  log: Log
+): Promise<void> {
+  const res = await setMirrorDomForFile(file?.fileKey, url, enabled, listPages);
+  if (!res.ok) {
+    log(
+      `warning: could not set Mirror DOM for screen readers (session-only): ${res.reason ?? "unknown"}`
+    );
+  } else {
+    log(
+      `Mirror DOM (Adapt content for screen readers) ${enabled ? "enabled" : "disabled"} for this tab session only`
+    );
+  }
+}
+
 export async function openFigma(
-  { file = "", create, plugin = PLUGIN_NAME, restart = false }: OpenOptions,
+  { file = "", create, plugin = PLUGIN_NAME, restart = false, adaptForScreenReader }: OpenOptions,
   log: Log
 ): Promise<Opened> {
   if (create && file) {
@@ -72,7 +97,11 @@ export async function openFigma(
   const outdated = pluginOutdated();
 
   if (create) {
-    return openNewFile(create, { plugin, isBridge, outdated }, log);
+    const opened = await openNewFile(create, { plugin, isBridge, outdated }, log);
+    if (adaptForScreenReader !== undefined) {
+      await applyAdaptForScreenReader(opened.file, opened.url, adaptForScreenReader, log);
+    }
+    return opened;
   }
   const { key: linkKey, kind } = parseFigmaLink(file);
   if (!linkKey && file.includes("://")) {
@@ -84,6 +113,9 @@ export async function openFigma(
   // The plugin cannot always tell its real file key, so a link only matches by restarting there.
   const wanted = attached.find((f) => f.fileKey === (linkKey ?? file) || f.fileName.includes(file));
   if (isBridge && !restart && !outdated && wanted) {
+    if (adaptForScreenReader !== undefined) {
+      await applyAdaptForScreenReader(wanted, undefined, adaptForScreenReader, log);
+    }
     return { summary: "already connected: " + name(wanted), file: wanted };
   }
 
@@ -119,7 +151,27 @@ export async function openFigma(
   if (!connected) {
     throw new Error(`the plugin started in ${page.title} but did not connect within 30s`);
   }
+  if (adaptForScreenReader !== undefined) {
+    await applyAdaptForScreenReader(connected, page.url, adaptForScreenReader, log);
+  }
   return { summary: "connected: " + name(connected), file: connected, url: page.url };
+}
+
+/**
+ * Strips volatile query params (`t` multiplayer token, `viewport`, `node-id`, `p`, `view`) that Figma
+ * rewrites via same-document `history.replaceState` on pan, zoom, selection and panel changes.
+ */
+export function canonicalTabUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    for (const p of ["t", "viewport", "node-id", "p", "view"]) u.searchParams.delete(p);
+    u.hash = "";
+    u.searchParams.sort();
+    const q = u.searchParams.toString();
+    return u.origin + u.pathname + (q ? `?${q}` : "");
+  } catch {
+    return raw.split("#")[0].split("?")[0];
+  }
 }
 
 /** Picks the settled tab opened by `figma://<kind>/new`: a CDP page URL with a real file key. */
@@ -132,7 +184,11 @@ export function findNewPage(
     kind === "design"
       ? /figma\.com\/(design|file)\/[0-9a-zA-Z]{12,}\//
       : /figma\.com\/board\/[0-9a-zA-Z]{12,}\//;
-  return pages.find(({ url }) => !beforeUrls.has(url) && pattern.test(url));
+  const beforeCanonical = new Set([...beforeUrls].map(canonicalTabUrl));
+  return pages.find(
+    ({ url }) =>
+      !beforeUrls.has(url) && !beforeCanonical.has(canonicalTabUrl(url)) && pattern.test(url)
+  );
 }
 
 /** Extracts localFileKey (preserved across /board/new -> /board/<key>/ navigation) if present. */
@@ -335,11 +391,16 @@ async function findPage(
   boardLink = false
 ): Promise<Page> {
   // A restored tab keeps a /file/ link and an empty title until it is first shown.
+  // If the caller passed a full figma.com URL with query params, match by file key/path rather than
+  // exact query string, because `t`, `viewport` and `node-id` change constantly via replaceState.
+  const matchKey = linkKey ?? (match.includes("?") ? parseFigmaLink(match).key : undefined);
   const candidates = async (): Promise<Page[]> =>
     (await listPages()).filter(
       ({ url, title }) =>
         /figma\.com\/(design|file|board)\//.test(url) &&
-        (url.includes(match) || title.includes(match))
+        (matchKey
+          ? new RegExp(`/(${boardLink ? "board" : "design|file"})/${matchKey}([/?]|$)`).test(url)
+          : url.includes(match) || title.includes(match))
     );
   // After a start the last active tab comes back by itself, so do not switch away from it early.
   const showAfter = Date.now() + (linkKey || !started ? 0 : 10_000);

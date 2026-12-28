@@ -48,6 +48,7 @@ export function connectCdp(
   return new Promise<CdpSession>((resolveConnect, rejectConnect) => {
     const ws = new WebSocket(wsUrl);
     const pending = new Map<number, PendingRequest>();
+    const eventListeners = new Set<(method: string, params: Record<string, unknown>) => void>();
     let seq = 0;
     let closed = false;
     let opened = false;
@@ -85,13 +86,30 @@ export function connectCdp(
       rejectAll(err);
     };
     ws.onmessage = (ev: MessageEvent) => {
-      let msg: { id?: number; result?: unknown; error?: { message?: string; data?: unknown } };
+      let msg: {
+        id?: number;
+        method?: string;
+        params?: Record<string, unknown>;
+        result?: unknown;
+        error?: { message?: string; data?: unknown };
+      };
       try {
         msg = JSON.parse(String(ev.data));
       } catch {
         return;
       }
-      if (typeof msg.id !== "number") return;
+      if (typeof msg.id !== "number") {
+        if (msg.method) {
+          for (const listener of eventListeners) {
+            try {
+              listener(msg.method, msg.params ?? {});
+            } catch {
+              // listener errors must never break CDP dispatch
+            }
+          }
+        }
+        return;
+      }
       const p = pending.get(msg.id);
       if (!p) return;
       pending.delete(msg.id);
@@ -144,9 +162,17 @@ export function connectCdp(
         }
         return res.result?.value;
       },
+      onEvent(listener) {
+        if (closed) return () => undefined;
+        eventListeners.add(listener);
+        return () => {
+          eventListeners.delete(listener);
+        };
+      },
       close() {
         if (closed) return;
         closed = true;
+        eventListeners.clear();
         rejectAll(new Error("CDP session closed"));
         closeSocket();
       },

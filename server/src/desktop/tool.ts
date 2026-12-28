@@ -7,7 +7,7 @@ export function registerDesktopTools(server: McpServer): void {
   if (process.platform !== "win32") return;
   server.tool(
     "open_figma",
-    "Start Figma desktop if it is closed, or create a brand-new Design file or FigJam board with `create`, then run the bridge plugin and wait until it is connected. Call this on 'No plugin connected' or a stuck plugin instead of asking the user. Returns the connected file name and bridge fileKey (for a newly created unsaved draft fileKey starts with 'unsaved-' until saved in Figma; pass that exact key to later tools) plus the figma.com URL. Does nothing when the plugin is already connected, unless create, restart or a changed plugin applies. Takes 15-40 seconds.",
+    "Start Figma desktop if it is closed, or create a brand-new Design file or FigJam board with `create`, then run the bridge plugin and wait until it is connected. Call this on 'No plugin connected' or a stuck plugin instead of asking the user. Returns the connected file name and bridge fileKey (for a newly created unsaved draft fileKey starts with 'unsaved-' until saved in Figma; pass that exact key to later tools) plus the figma.com URL. Does nothing when the plugin is already connected, unless create, restart, adaptForScreenReader or a changed plugin applies. Takes 15-40 seconds.",
     {
       file: z
         .string()
@@ -27,6 +27,12 @@ export function registerDesktopTools(server: McpServer): void {
         .optional()
         .describe(
           "Menu name of another installed plugin to start instead. This closes the bridge plugin in every file, so call open_figma again to come back."
+        ),
+      adaptForScreenReader: z
+        .boolean()
+        .optional()
+        .describe(
+          "Turn Figma's canvas Mirror DOM ('Adapt content for screen readers') on (true) or off (false) in memory only on the target tab, so canvas layers show up in desktop accessibility trees. Session-only (never saved to account or localStorage, resets on reload). Works even when the plugin is already connected."
         ),
     },
     async (options) => {

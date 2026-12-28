@@ -30,6 +30,14 @@ interface RawAxNode {
 export interface ElementTarget {
   selector?: string;
   axName?: string;
+  /** Click a specific Mirror DOM layer by its Figma node id (`[data-nodeid="..."]`). */
+  nodeId?: string;
+  /** 0-based pick among multiple exact matches for axName. */
+  index?: number;
+  /** Restrict axName matches to this role (e.g. 'menuitem', 'button', 'tab'). */
+  role?: string;
+  /** Restrict axName matches to items inside role='menu'. */
+  inMenu?: boolean;
 }
 
 export interface ResolvedElement {
@@ -255,7 +263,7 @@ function uniqSel(el) {
 `;
 
 const INTERACTIVE_SELECTOR =
-  'button,[role="menuitem"],[role="button"],[role="menuitemradio"],[role="tab"],a,li[aria-haspopup]';
+  'button,[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="switch"],[role="option"],[role="gridcell"],[role="row"],[role="button"],[role="tab"],[role="slider"],[role="spinbutton"],[role="textbox"],[role="checkbox"],[role="radio"],[role="combobox"],a,input,textarea,li[aria-haspopup],[data-nodeid]';
 
 function pageScript(body: string, cfg: unknown): string {
   return (
@@ -361,6 +369,13 @@ function outRect(el) {
 if (vis !== "visible") {
   return { error: "tab is hidden (visibilityState=" + vis + ")" };
 }
+if (cfg.nodeId) {
+  var byData = Array.prototype.slice.call(document.querySelectorAll('[data-nodeid="' + String(cfg.nodeId).replace(/"/g, '') + '"]'))[0] || null;
+  if (byData) return outRect(byData);
+  var byDomId = document.getElementById(cfg.nodeId);
+  if (byDomId) return outRect(byDomId);
+  return { error: "No Mirror DOM node with node-id " + cfg.nodeId + " (is Mirror DOM enabled? Try --mirror)", candidates: Array.prototype.slice.call(document.querySelectorAll('[data-nodeid]')).slice(0, 12).map(function(n){ return n.getAttribute('data-nodeid') + ': ' + (n.getAttribute('aria-label')||''); }) };
+}
 if (cfg.selector) {
   var el = null;
   try { el = document.querySelector(cfg.selector); } catch (e) { return { error: "Invalid selector: " + e.message }; }
@@ -371,20 +386,36 @@ if (cfg.selector) {
   return outRect(el);
 }
 var candidates = Array.prototype.slice.call(document.querySelectorAll(cfg.interactive)).filter(isVis);
-var matched = candidates.filter(function (el) { return cleanLabel(el).toLowerCase() === cfg.axName; });
-var exactLabel = matched.length;
+function isInMenu(el) { return typeof el.closest === 'function' ? !!el.closest('[role="menu"]') : false; }
+var byName = candidates.filter(function (el) { return cleanLabel(el).toLowerCase() === cfg.axName; });
+var matched = byName;
+if (cfg.role) matched = matched.filter(function (el) { return (el.getAttribute('role') || el.tagName.toLowerCase()) === cfg.role; });
+if (cfg.inMenu) matched = matched.filter(function (el) { return isInMenu(el); });
 if (!matched.length) {
-  var allLabels = candidates.slice(0, 30).map(function (n) { return cleanLabel(n); });
-  return { error: "Element not found for axName " + cfg.axName, candidates: allLabels };
+  var near = candidates.filter(function (el) { return cleanLabel(el).toLowerCase().indexOf(cfg.axName) === 0; }).slice(0, 15);
+  var allLabels = (near.length ? near : candidates).slice(0, 30).map(function (n) { return cleanLabel(n); });
+  return { error: "Element not found for axName " + cfg.axName + (cfg.role ? " role=" + cfg.role : "") + (cfg.inMenu ? " inMenu=true" : ""), candidates: allLabels };
+}
+if (cfg.index !== null && cfg.index !== undefined) {
+  if (cfg.index < 0 || cfg.index >= matched.length) {
+    return { error: "--index " + cfg.index + " out of range for axName " + cfg.axName + " (found " + matched.length + ")", candidates: matched.map(function (n) { return stripIcons(n.innerText || n.textContent || ""); }) };
+  }
+  return outRect(matched[cfg.index]);
 }
 if (matched.length > 1) {
-  return { error: "Multiple elements match axName " + cfg.axName, candidates: matched.map(function (n) { return stripIcons(n.innerText || n.textContent || ""); }) };
+  var inMenuOnly = matched.filter(function (el) { return isInMenu(el); });
+  if (inMenuOnly.length === 1) return outRect(inMenuOnly[0]);
+  return { error: "Multiple elements match axName " + cfg.axName + " (" + matched.length + "); pass --index N or --role <role> or --in-menu", candidates: matched.map(function (n) { return stripIcons(n.innerText || n.textContent || ""); }) };
 }
 return outRect(matched[0]);
 `,
     {
       selector: target.selector || "",
       axName: (target.axName || "").trim().toLowerCase(),
+      nodeId: target.nodeId || "",
+      index: typeof target.index === "number" ? target.index : null,
+      role: target.role || "",
+      inMenu: !!target.inMenu,
       interactive: INTERACTIVE_SELECTOR,
     }
   );
@@ -394,11 +425,14 @@ export function buildScrollIntoViewScript(target: ElementTarget): string {
   return pageScript(
     String.raw`
 var el = null;
-if (cfg.selector) el = document.querySelector(cfg.selector);
+if (cfg.nodeId) el = document.querySelector('[data-nodeid="' + cfg.nodeId + '"]') || document.getElementById(cfg.nodeId);
+else if (cfg.selector) el = document.querySelector(cfg.selector);
 else {
   var list = Array.prototype.slice.call(document.querySelectorAll(cfg.interactive)).filter(isVis);
   var matches = list.filter(function (n) { return cleanLabel(n).toLowerCase() === cfg.axName; });
-  el = matches.filter(function (n) { return !!n.getAttribute("aria-label"); })[0] || matches[0] || null;
+  if (cfg.role) matches = matches.filter(function (n) { return (n.getAttribute('role') || n.tagName.toLowerCase()) === cfg.role; });
+  if (cfg.inMenu) matches = matches.filter(function (n) { return typeof n.closest === 'function' && !!n.closest('[role="menu"]'); });
+  el = typeof cfg.index === 'number' ? (matches[cfg.index] || null) : (matches.filter(function (n) { return !!n.getAttribute("aria-label"); })[0] || matches[0] || null);
 }
 if (!el) return null;
 el.scrollIntoView({ block: "center", inline: "center" });
@@ -408,6 +442,10 @@ return { x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, w: Math.rou
     {
       selector: target.selector || "",
       axName: (target.axName || "").trim().toLowerCase(),
+      nodeId: target.nodeId || "",
+      index: typeof target.index === "number" ? target.index : null,
+      role: target.role || "",
+      inMenu: !!target.inMenu,
       interactive: INTERACTIVE_SELECTOR,
     }
   );
@@ -428,13 +466,118 @@ const KEY_MAP: Record<string, { windowsVirtualKeyCode: number; key: string; code
   ArrowLeft: { windowsVirtualKeyCode: 37, key: "ArrowLeft", code: "ArrowLeft" },
   ArrowRight: { windowsVirtualKeyCode: 39, key: "ArrowRight", code: "ArrowRight" },
   Tab: { windowsVirtualKeyCode: 9, key: "Tab", code: "Tab" },
+  Backspace: { windowsVirtualKeyCode: 8, key: "Backspace", code: "Backspace" },
+  Delete: { windowsVirtualKeyCode: 46, key: "Delete", code: "Delete" },
+  Space: { windowsVirtualKeyCode: 32, key: " ", code: "Space" },
 };
 
+const MODIFIER_BITS: Record<string, number> = {
+  alt: 1,
+  control: 2,
+  ctrl: 2,
+  meta: 4,
+  cmd: 4,
+  command: 4,
+  shift: 8,
+};
+
+export interface ResolvedKeyStroke {
+  main: { windowsVirtualKeyCode: number; key: string; code: string };
+  modifiers: number;
+  modifiersList: string[];
+}
+
+/** Resolves 'Escape', 'r', 'Control+z', 'Shift+1', 'Cmd+Shift+P' into CDP key events with modifiers. */
+export function resolveKeyStroke(input: string): ResolvedKeyStroke {
+  const parts = input
+    .split("+")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) throw new Error("key must not be empty");
+  let modifiers = 0;
+  const modifiersList: string[] = [];
+  for (const p of parts.slice(0, -1)) {
+    const bit = MODIFIER_BITS[p.toLowerCase()];
+    if (!bit) {
+      throw new Error(`unknown key modifier "${p}" in "${input}" (use Ctrl, Alt, Shift, Meta/Cmd)`);
+    }
+    modifiers |= bit;
+    modifiersList.push(p.toLowerCase());
+  }
+  const last = parts[parts.length - 1];
+  const canonicalLast =
+    last.length === 1 ? last.toLowerCase() : last.charAt(0).toUpperCase() + last.slice(1);
+  const named = KEY_MAP[canonicalLast] || KEY_MAP[last];
+  if (named) {
+    return { main: { ...named }, modifiers, modifiersList };
+  }
+  if (last.length === 1) {
+    const upper = last.toUpperCase();
+    const isLetter = /^[a-z]$/i.test(last);
+    const code = isLetter
+      ? `Key${upper}`
+      : /^\d$/.test(last)
+        ? `Digit${last}`
+        : last === " "
+          ? "Space"
+          : `Key${upper}`;
+    const vk = upper.charCodeAt(0);
+    const SHIFT_DIGITS: Record<string, string> = {
+      "1": "!",
+      "2": "@",
+      "3": "#",
+      "4": "$",
+      "5": "%",
+      "6": "^",
+      "7": "&",
+      "8": "*",
+      "9": "(",
+      "0": ")",
+    };
+    const shifted = modifiers & 8 ? (SHIFT_DIGITS[last] ?? upper) : last;
+    return {
+      main: { windowsVirtualKeyCode: vk, key: shifted, code },
+      modifiers,
+      modifiersList,
+    };
+  }
+  throw new Error(`unknown key "${input}"`);
+}
+
 export async function sendKey(session: CdpSession, key: string): Promise<Record<string, unknown>> {
-  const k = KEY_MAP[key] || { windowsVirtualKeyCode: 0, key, code: key };
-  await session.send("Input.dispatchKeyEvent", { type: "keyDown", ...k });
-  await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
-  return { ok: true, key: k.key };
+  const stroke = resolveKeyStroke(key);
+  let modBits = 0;
+  for (const m of stroke.modifiersList) {
+    const bit = MODIFIER_BITS[m] || 0;
+    modBits |= bit;
+    await session.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: m === "ctrl" || m === "control" ? "Control" : m.charAt(0).toUpperCase() + m.slice(1),
+      windowsVirtualKeyCode: bit === 2 ? 17 : bit === 8 ? 16 : bit === 1 ? 18 : 91,
+      modifiers: modBits,
+    });
+  }
+  await session.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    ...stroke.main,
+    ...(stroke.modifiers ? { modifiers: stroke.modifiers } : {}),
+  });
+  await session.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    ...stroke.main,
+    ...(stroke.modifiers ? { modifiers: stroke.modifiers } : {}),
+  });
+  for (const m of [...stroke.modifiersList].reverse()) {
+    const bit = MODIFIER_BITS[m] || 0;
+    modBits &= ~bit;
+    await session.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: m === "ctrl" || m === "control" ? "Control" : m.charAt(0).toUpperCase() + m.slice(1),
+      windowsVirtualKeyCode: bit === 2 ? 17 : bit === 8 ? 16 : bit === 1 ? 18 : 91,
+      modifiers: modBits,
+    });
+  }
+  return { ok: true, key: stroke.main.key, modifiers: stroke.modifiers };
 }
 
 async function resolveOrThrow(
@@ -455,7 +598,7 @@ async function resolveOrThrow(
 
 export async function clickElement(
   session: CdpSession,
-  opts: { selector?: string; axName?: string; key?: string }
+  opts: ElementTarget & { key?: string }
 ): Promise<Record<string, unknown>> {
   await assertTabVisible(session);
   const resolved = await resolveOrThrow(session, opts);
@@ -496,7 +639,7 @@ export async function clickElement(
 
 export async function hoverElement(
   session: CdpSession,
-  opts: { selector?: string; axName?: string }
+  opts: ElementTarget
 ): Promise<Record<string, unknown>> {
   await assertTabVisible(session);
   const resolved = await resolveOrThrow(session, opts);

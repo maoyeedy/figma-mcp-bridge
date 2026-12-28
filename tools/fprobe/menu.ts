@@ -16,6 +16,8 @@ export interface MenuItemMatch {
   matchedLabel: string;
   candidates: string[];
   inMenu?: boolean;
+  /** True for native <button> menubar triggers (role=null, outside role=menu), which open on click. */
+  nativeButton?: boolean;
 }
 
 export interface MenuRunStep {
@@ -106,7 +108,8 @@ const FIND_MENU_ITEM_BODY = String.raw`
       isSubmenu: hp === "menu" || hp === "true",
       matchedLabel: cleanLabel(el),
       candidates: labels.filter(Boolean).slice(0, 30),
-      inMenu: !!el.closest('[role="menu"]')
+      inMenu: !!el.closest('[role="menu"]'),
+      nativeButton: el.tagName === "BUTTON" && !el.getAttribute("role") && !el.closest('[role="menu"]')
     };
 `;
 
@@ -172,6 +175,46 @@ export async function runMenuPath(opts: {
     // Click near the left half: right-edge chevrons on menuitems swallow pointer events.
     const x = match.rect.x + Math.min(match.rect.w / 2, 40);
     const y = match.rect.y + match.rect.h / 2;
+    // Top-level menubar trigger buttons (native <button> like 'Main menu') open on click, not hover.
+    // Menu items inside role=menu (role=menuitem) are submenus and expand on hover.
+    const isMenubarTrigger = match.nativeButton === true && i === 0 && !isLast;
+    if (isMenubarTrigger) {
+      await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await sleep(60);
+      await session.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x,
+        y,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+      });
+      await session.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x,
+        y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
+      steps.push({ label, matched: match.matchedLabel, action: "click" });
+      await sleep(250);
+      const nextLabel = opts.path[i + 1];
+      let nextMatch = await findMenuItemInPage(session, nextLabel);
+      if (!nextMatch.found) {
+        await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+        await sleep(250);
+        nextMatch = await findMenuItemInPage(session, nextLabel);
+      }
+      if (!nextMatch.found) {
+        const reason =
+          `Menubar "${label}" did not open expected item "${nextLabel}". ` +
+          `Visible candidates: ${nextMatch.candidates.slice(0, 15).join(" | ")}`;
+        if (opts.onFailureSnapshot) await opts.onFailureSnapshot(reason);
+        throw new Error(reason);
+      }
+      continue;
+    }
     if (!isLast || match.isSubmenu) {
       await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       steps.push({ label, matched: match.matchedLabel, action: "hover" });

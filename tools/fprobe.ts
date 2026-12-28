@@ -9,6 +9,8 @@ import path from "node:path";
 import { activateTab, connectTab, listTargets, summarizeTab } from "./fprobe/cdp.ts";
 import { clickElement, dumpAxTree, hoverElement, sendKey, treeSnapshot } from "./fprobe/dom.ts";
 import { runMenuPath } from "./fprobe/menu.ts";
+import { getMirrorStatus, setMirrorSessionOnly, withSessionMirror } from "./fprobe/mirror.ts";
+import { withObservation } from "./fprobe/observe.ts";
 import {
   cleanSession,
   defaultSessionDeps,
@@ -36,12 +38,30 @@ CDP & window inspection:
                                         interactive DOM tree (with --all-targets also walks shell.html)
   shot --target <tab-ref|window> --out .shots/name.png [--activate] [--crop x,y,w,h]
                                         CDP viewport PNG (--target tab ref) or real OS window PNG (--target window)
-  click --tab <ref> [--selector css | --ax-name "Plugins"] [--key Escape]
+  click --tab <ref> [--selector css | --ax-name "Plugins"] [--index N] [--role role] [--in-menu]
+                                        [--key Escape] [--observe] [--observe-mode ax|canvas] [--mirror]
                                         visibility-guarded CDP click; hidden tabs refuse with a next: hint
-  hover --tab <ref> [--selector css | --ax-name "Plugins"]
-  key --tab <ref> --key Escape
+  hover --tab <ref> [--selector css | --ax-name "Plugins"] [--index N] [--role role] [--in-menu] [--observe]
+  key --tab <ref> --key Escape|Control+z|Shift+1|r [--observe] [--observe-mode ax|canvas] [--mirror]
+  click-at --tab <ref> --x N --y N [--button left|right] [--count 1|2] [--modifiers ctrl|shift] [--observe]
+                                        coordinate click for canvas placement and dragging
+  mirror --tab <ref> [--on | --off | --toggle] [--keep]
+                                        status (default), or set Figma Mirror DOM ('Adapt content for screen readers')
+                                        in memory only (scope SESSION; never writes localStorage or /api/user).
+                                        --keep leaves state set (still session-only, resets on reload); without --keep
+                                        --on/--off restores the previous state after a brief settle check.
   menu --tab <ref> --path "Main menu" --path "Plugins" --path "Development" --path "Figma MCP Bridge"
-                                        [--activate] [--dry-run] [--snap-dir .shots]
+                                        [--activate] [--dry-run] [--snap-dir .shots] [--observe]
+
+Post-action observation (--observe on click, hover, key, click-at, menu):
+  Attaches observation: { status: "unchanged" | "delta", source: "ax" | "dom" | "canvas", waitedMs, settled,
+  lineCount, summary: { added, removed }, hunks: [{ startLine, deleteCount, lines }], failedHttp?, pageErrors? }.
+  Modes: default semantic AX rows (no ids), or --observe-mode canvas for Mirror DOM rows ([data-nodeid] labels,
+  node ids, parent ids, relative x/y/w/h, inner text, inspector X/Y/W/H/rotation and aria-live announcements).
+  Pass --mirror with --observe-mode canvas to temporarily enable session-only Mirror DOM and restore it after.
+  Hunk splice rule: replace beforeLines[startLine .. startLine + deleteCount) with hunk.lines.
+  Options: --observe-selector css (observe scoped DOM instead of AX), --observe-depth N,
+  --observe-settle-ms N (cap for DOM quiet + XHR settle, default 1200ms), --observe-quiet-ms N (quiet window, default 80/120ms).
 
 Bridge calls & session ledger:
   call <tool> [json] [-f fileKey] [-n id1,id2] [--strict] [--session <name>]
@@ -131,6 +151,100 @@ function requireString(v: unknown, name: string): string {
   const s = str(v);
   if (!s) fail(`--${name} is required`);
   return s;
+}
+
+const OBSERVE_FLAG_SPEC = {
+  observe: "boolean",
+  observeSelector: "string",
+  observeDepth: "string",
+  observeSettleMs: "string",
+  observeQuietMs: "string",
+  observeMode: "string",
+  mirror: "boolean",
+  keepMirror: "boolean",
+  alsoShell: "boolean",
+} as const;
+
+function buildObserveOpts(values: Record<string, unknown>): {
+  selector?: string;
+  depth?: number;
+  settleCapMs?: number;
+  quietMs?: number;
+  mode?: "ax" | "canvas";
+  alsoShell?: boolean;
+} {
+  const settleMs =
+    values.observeSettleMs !== undefined ? num(values.observeSettleMs, 1200) : undefined;
+  const quietMs = values.observeQuietMs !== undefined ? num(values.observeQuietMs, 80) : undefined;
+  const mode = str(values.observeMode);
+  if (mode && mode !== "ax" && mode !== "canvas") fail(`--observe-mode must be "ax" or "canvas"`);
+  return {
+    ...(str(values.observeSelector) ? { selector: str(values.observeSelector)! } : {}),
+    ...(values.observeDepth !== undefined ? { depth: num(values.observeDepth, 6) } : {}),
+    ...(settleMs !== undefined ? { settleCapMs: settleMs } : {}),
+    ...(quietMs !== undefined ? { quietMs } : {}),
+    ...(mode === "canvas" ? { mode: "canvas" as const } : {}),
+    ...(values.alsoShell ? { alsoShell: true } : {}),
+  };
+}
+
+/** Runs `fn` inside an observation + optional temporary session-only Mirror DOM scope. */
+async function runWithOptionalObservation<T>(
+  session: Parameters<typeof withObservation>[0],
+  values: Record<string, unknown>,
+  fn: () => Promise<T>
+): Promise<
+  | T
+  | {
+      result: T;
+      observation: Awaited<ReturnType<typeof withObservation>>["observation"];
+      mirror?: { temporarilyEnabled: boolean; restored: boolean };
+    }
+> {
+  const wantsObserve =
+    values.observe === true ||
+    values.observeMode !== undefined ||
+    values.observeSelector !== undefined;
+  const optsWithObserve = { ...values, observe: wantsObserve };
+  type ObsOrPlain =
+    | T
+    | {
+        result: T;
+        observation: Awaited<ReturnType<typeof withObservation>>["observation"];
+      };
+  const runObs = (o: ReturnType<typeof buildObserveOpts>): Promise<ObsOrPlain> =>
+    wantsObserve ? withObservation(session, o, fn) : fn();
+
+  if (!wantsObserve && !values.mirror) return fn();
+  const obsOpts = buildObserveOpts(optsWithObserve);
+  if (values.mirror || obsOpts.mode === "canvas") {
+    if (values.keepMirror) {
+      const r = await setMirrorSessionOnly(session, true);
+      if (!r.ok && values.mirror) throw new Error(`--mirror failed: ${r.reason}`);
+      return runObs({ ...obsOpts, mode: obsOpts.mode ?? "canvas" });
+    }
+    const wrapped = await withSessionMirror(
+      session,
+      (): Promise<ObsOrPlain> => runObs({ ...obsOpts, mode: obsOpts.mode ?? "canvas" }),
+      true
+    );
+    if (wantsObserve) {
+      const inner = wrapped.result as {
+        result: T;
+        observation: Awaited<ReturnType<typeof withObservation>>["observation"];
+      };
+      return {
+        result: inner.result,
+        observation: inner.observation,
+        mirror: {
+          temporarilyEnabled: !wrapped.mirrorWasEnabled,
+          restored: wrapped.mirrorChanged,
+        },
+      };
+    }
+    return wrapped.result as T;
+  }
+  return runObs(obsOpts);
 }
 
 async function withTab<T>(
@@ -431,16 +545,19 @@ export async function runFprobe(argv: string[]): Promise<number> {
         filter: "string",
         depth: "string",
         bounds: "boolean",
+        mirror: "boolean",
       });
       const filterStr = str(values.filter);
       out(
-        await withTab(requireString(values.tab, "tab"), (s) =>
-          dumpAxTree(s, {
-            ...(filterStr ? { filter: filterStr } : {}),
-            ...(values.depth !== undefined ? { depth: num(values.depth, 100) } : {}),
-            ...(values.bounds ? { withBounds: true } : {}),
-          })
-        )
+        await withTab(requireString(values.tab, "tab"), (s) => {
+          const run = () =>
+            dumpAxTree(s, {
+              ...(filterStr ? { filter: filterStr } : {}),
+              ...(values.depth !== undefined ? { depth: num(values.depth, 100) } : {}),
+              ...(values.bounds ? { withBounds: true } : {}),
+            });
+          return values.mirror ? withSessionMirror(s, run, true).then((w) => w.result) : run();
+        })
       );
       return 0;
     }
@@ -465,32 +582,238 @@ export async function runFprobe(argv: string[]): Promise<number> {
       out(await runShot(values));
       return 0;
     }
+    case "mirror": {
+      const { values } = parseFprobeArgs(rest, {
+        tab: "string",
+        on: "boolean",
+        off: "boolean",
+        toggle: "boolean",
+        keep: "boolean",
+      });
+      const ref = requireString(values.tab, "tab");
+      out(
+        await withTab(ref, async (s) => {
+          if (values.on && values.off) fail("pass only one of --on or --off");
+          if (!values.on && !values.off && !values.toggle) return getMirrorStatus(s);
+          const before = await getMirrorStatus(s);
+          if (!before.supported) fail(`Mirror DOM not supported in this target: ${before.reason}`);
+          const next = values.toggle ? !before.enabled : Boolean(values.on);
+          const setRes = await setMirrorSessionOnly(s, next);
+          await new Promise((r) => setTimeout(r, 350));
+          const after = await getMirrorStatus(s);
+          if (!values.keep && before.enabled !== next) {
+            await setMirrorSessionOnly(s, before.enabled);
+            await new Promise((r) => setTimeout(r, 250));
+            return {
+              ok: true,
+              previous: before.enabled,
+              observedWhileSet: after,
+              restoredTo: before.enabled,
+            };
+          }
+          return { ok: after.enabled === next, set: setRes, status: after };
+        })
+      );
+      return 0;
+    }
+    case "click-at": {
+      const { values } = parseFprobeArgs(rest, {
+        tab: "string",
+        x: "string",
+        y: "string",
+        button: "string",
+        count: "string",
+        modifiers: "string",
+        drag: "string",
+        steps: "string",
+        ...OBSERVE_FLAG_SPEC,
+      });
+      const x = num(values.x, NaN);
+      const y = num(values.y, NaN);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) fail("--x and --y must be numbers (CSS px)");
+      const button = str(values.button, "left")!;
+      if (!["left", "right", "middle"].includes(button))
+        fail(`--button must be left, right or middle`);
+      const count = num(values.count, 1);
+      const modMap: Record<string, number> = {
+        alt: 1,
+        ctrl: 2,
+        control: 2,
+        meta: 4,
+        cmd: 4,
+        shift: 8,
+      };
+      const modifiers = str(values.modifiers)
+        ? str(values.modifiers)!
+            .split(",")
+            .map((m) => m.trim().toLowerCase())
+            .reduce((acc, m) => acc | (modMap[m] ?? 0), 0)
+        : 0;
+      out(
+        await withTab(requireString(values.tab, "tab"), (s) =>
+          runWithOptionalObservation(s, values, async () => {
+            const { assertTabVisible } = await import("./fprobe/dom.ts");
+            await assertTabVisible(s);
+            await s.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers });
+            const dragStr = str(values.drag);
+            if (dragStr) {
+              const [dx, dy] = dragStr.split(",").map(Number);
+              if (!Number.isFinite(dx) || !Number.isFinite(dy))
+                fail("--drag must be dx,dy numbers");
+              const steps = Math.max(2, num(values.steps, 12));
+              await s.send("Input.dispatchMouseEvent", {
+                type: "mousePressed",
+                x,
+                y,
+                button,
+                buttons: 1,
+                clickCount: 1,
+                modifiers,
+              });
+              for (let i = 1; i <= steps; i++) {
+                const t = i / steps;
+                await s.send("Input.dispatchMouseEvent", {
+                  type: "mouseMoved",
+                  x: x + dx * t,
+                  y: y + dy * t,
+                  button,
+                  buttons: 1,
+                  modifiers,
+                });
+                await new Promise((r) => setTimeout(r, 12));
+              }
+              await s.send("Input.dispatchMouseEvent", {
+                type: "mouseReleased",
+                x: x + dx,
+                y: y + dy,
+                button,
+                buttons: 0,
+                clickCount: 1,
+                modifiers,
+              });
+              return {
+                ok: true,
+                dragged: true,
+                from: { x, y },
+                to: { x: x + dx, y: y + dy },
+                steps,
+              };
+            }
+            for (let i = 1; i <= count; i++) {
+              await s.send("Input.dispatchMouseEvent", {
+                type: "mousePressed",
+                x,
+                y,
+                button,
+                buttons: button === "right" ? 2 : 1,
+                clickCount: i,
+                modifiers,
+              });
+              await s.send("Input.dispatchMouseEvent", {
+                type: "mouseReleased",
+                x,
+                y,
+                button,
+                buttons: 0,
+                clickCount: i,
+                modifiers,
+              });
+            }
+            return { ok: true, x, y, button, count };
+          })
+        )
+      );
+      return 0;
+    }
     case "click":
     case "hover": {
       const { values } = parseFprobeArgs(rest, {
         tab: "string",
         selector: "string",
         axName: "string",
+        nodeId: "string",
         key: "string",
+        index: "string",
+        role: "string",
+        inMenu: "boolean",
+        ...OBSERVE_FLAG_SPEC,
       });
       const target = {
         ...(str(values.selector) ? { selector: str(values.selector)! } : {}),
         ...(str(values.axName) ? { axName: str(values.axName)! } : {}),
+        ...(values.nodeId
+          ? {
+              nodeId: Array.isArray(values.nodeId)
+                ? values.nodeId[values.nodeId.length - 1]
+                : str(values.nodeId)!,
+            }
+          : {}),
+        ...(values.index !== undefined ? { index: num(values.index, 0) } : {}),
+        ...(str(values.role) ? { role: str(values.role)! } : {}),
+        ...(values.inMenu ? { inMenu: true } : {}),
       };
-      if (!target.selector && !target.axName) fail(`--selector or --ax-name is required`);
+      if (!target.selector && !target.axName && !target.nodeId)
+        fail(`one of --selector, --ax-name or --node-id is required`);
       const result = await withTab(requireString(values.tab, "tab"), (s) =>
-        command === "click"
-          ? clickElement(s, { ...target, ...(str(values.key) ? { key: str(values.key)! } : {}) })
-          : hoverElement(s, target)
+        runWithOptionalObservation(s, values, () =>
+          command === "click"
+            ? clickElement(s, { ...target, ...(str(values.key) ? { key: str(values.key)! } : {}) })
+            : hoverElement(s, target)
+        )
       );
       out(result);
       return 0;
     }
     case "key": {
-      const { values } = parseFprobeArgs(rest, { tab: "string", key: "string" });
+      const { values } = parseFprobeArgs(rest, {
+        tab: "string",
+        key: "string",
+        focusCanvas: "boolean",
+        repeat: "string",
+        ...OBSERVE_FLAG_SPEC,
+      });
+      const keyVal = requireString(values.key, "key");
+      const repeat = Math.max(1, num(values.repeat, 1));
       out(
         await withTab(requireString(values.tab, "tab"), (s) =>
-          sendKey(s, requireString(values.key, "key"))
+          runWithOptionalObservation(s, values, async () => {
+            if (values.focusCanvas) {
+              // Exit inline text-field typing only if focus is in a text input/textarea/contenteditable
+              // (never blindly press Escape on canvas, which would clear the current selection).
+              const inText = await s.evaluate(
+                `(() => { const a = document.activeElement; if (!a) return false; const t = (a.getAttribute('type')||'').toLowerCase(); return a.tagName === 'TEXTAREA' || a.isContentEditable || (a.tagName === 'INPUT' && !['range','checkbox','radio','button'].includes(t) && a.getAttribute('role') !== 'application'); })()`
+              );
+              if (inText) await sendKey(s, "Escape");
+              // Real CDP click on canvas geometric center engages Figma's canvas focus & keyboard routing.
+              const center = await s.evaluate(
+                `(() => { const c = document.querySelector('canvas'); if (!c) return null; const r = c.getBoundingClientRect(); return { x: Math.round(r.left + r.width/2), y: Math.round(r.top + r.height/2) }; })()`
+              );
+              if (center) {
+                const { x: cx, y: cy } = center as { x: number; y: number };
+                await s.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy });
+                await s.send("Input.dispatchMouseEvent", {
+                  type: "mousePressed",
+                  x: cx,
+                  y: cy,
+                  button: "left",
+                  buttons: 1,
+                  clickCount: 1,
+                });
+                await s.send("Input.dispatchMouseEvent", {
+                  type: "mouseReleased",
+                  x: cx,
+                  y: cy,
+                  button: "left",
+                  buttons: 0,
+                  clickCount: 1,
+                });
+                await new Promise((r) => setTimeout(r, 80));
+              }
+            }
+            let last: Record<string, unknown> = {};
+            for (let i = 0; i < repeat; i++) last = await sendKey(s, keyVal);
+            return repeat > 1 ? { ...last, repeat } : last;
+          })
         )
       );
       return 0;
@@ -502,6 +825,7 @@ export async function runFprobe(argv: string[]): Promise<number> {
         activate: "boolean",
         dryRun: "boolean",
         snapDir: "string",
+        ...OBSERVE_FLAG_SPEC,
       });
       const paths = (values.path as string[] | undefined) ?? [];
       if (paths.length === 0) fail('pass at least one --path "<label>"');
@@ -516,11 +840,11 @@ export async function runFprobe(argv: string[]): Promise<number> {
             );
           }
         });
-        const result = await runMenuPath({
+        const menuOpts = {
           tabSession: session,
           path: paths,
           dryRun: Boolean(values.dryRun),
-          onFailureSnapshot: async (reason) => {
+          onFailureSnapshot: async (reason: string) => {
             const dir = str(values.snapDir, ".shots")!;
             mkdirSync(dir, { recursive: true });
             const pngPath = path.resolve(dir, "menu-fail.png");
@@ -537,8 +861,16 @@ export async function runFprobe(argv: string[]): Promise<number> {
               () => undefined
             );
           },
-        });
-        out({ targetId: target.id, ...result });
+        };
+        if (values.observe && !values.dryRun) {
+          const wrapped = (await runWithOptionalObservation(session, values, async () =>
+            runMenuPath(menuOpts)
+          )) as { result: Awaited<ReturnType<typeof runMenuPath>>; observation: unknown };
+          out({ targetId: target.id, ...wrapped.result, observation: wrapped.observation });
+        } else {
+          const result = await runMenuPath(menuOpts);
+          out({ targetId: target.id, ...result });
+        }
       } catch (e) {
         progress("menu failed; failure artifacts (if written) are in .shots/menu-fail.*");
         throw e;

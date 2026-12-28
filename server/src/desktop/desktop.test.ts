@@ -5,7 +5,7 @@ import path from "node:path";
 import { VERSION } from "../version.js";
 import { CALL_USAGE, parseCall } from "./client.js";
 import { newestApp, patchBuffer, patchFigma, patchState, portBlockers } from "./figma.js";
-import { findNewPage, parseFigmaLink, shows } from "./open.js";
+import { canonicalTabUrl, findNewPage, parseFigmaLink, shows } from "./open.js";
 import {
   bundledPluginHash,
   isNewer,
@@ -173,6 +173,24 @@ describe("findNewPage (create new file)", () => {
     expect(findNewPage(before, [designNew], "design")).toBeUndefined();
     const ready = { ...oldBoard, url: "https://www.figma.com/board/ReadyBoard12345/Untitled" };
     expect(findNewPage(before, [boardNew, ready], "board")?.url).toBe(ready.url);
+  });
+
+  test("ignores t/viewport/node-id query rotation so baseline tabs are never mistaken for new tabs", () => {
+    expect(canonicalTabUrl(oldBoard.url)).toBe(
+      "https://www.figma.com/board/OldBoard11111/Untitled"
+    );
+    const rotatedOld = {
+      ...oldBoard,
+      url: "https://www.figma.com/board/OldBoard11111/Untitled?t=rotated99&node-id=2-4&viewport=10%2C20%2C1",
+    };
+    const realNew = {
+      ...oldBoard,
+      url: "https://www.figma.com/board/BrandNew55555/Untitled?localFileKey=LOCAL_xyz",
+    };
+    expect(findNewPage(new Set([oldBoard.url]), [rotatedOld, realNew], "board")?.url).toBe(
+      realNew.url
+    );
+    expect(findNewPage(new Set([oldBoard.url]), [rotatedOld], "board")).toBeUndefined();
   });
 });
 

@@ -25,6 +25,8 @@ export interface CdpSession {
     expression: string,
     opts?: { awaitPromise?: boolean; timeoutMs?: number }
   ): Promise<unknown>;
+  /** Subscribe to CDP domain events (messages without an id). Returns an unsubscribe function. */
+  onEvent?(listener: (method: string, params: Record<string, unknown>) => void): () => void;
   close(): void;
 }
 

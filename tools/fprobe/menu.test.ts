@@ -232,3 +232,74 @@ describe("runMenuPath", () => {
     expect(s.mouse.length).toBe(0);
   });
 });
+
+describe("menubar trigger handling", () => {
+  it("clicks a native <button> Main menu trigger instead of only hovering it", async () => {
+    let menuOpen = false;
+    const mouse: Array<Record<string, unknown>> = [];
+    const s: CdpSession = {
+      send: async (method, params) => {
+        if (method === "Input.dispatchMouseEvent") {
+          mouse.push(params ?? {});
+          if (params?.type === "mouseReleased") menuOpen = true;
+        }
+        return {};
+      },
+      evaluate: async (expr) => {
+        if (!expr.includes('role="menuitemcheckbox"')) return [];
+        const target = (
+          JSON.parse(expr.slice(expr.lastIndexOf("({") + 1, -1)) as { target: string }
+        ).target;
+        if (target === "main menu") {
+          return {
+            found: true,
+            selector: "#mm",
+            rect: { x: 10, y: 10, w: 30, h: 30 },
+            isSubmenu: true,
+            matchedLabel: "Main menu",
+            candidates: [],
+            inMenu: false,
+            nativeButton: true,
+          };
+        }
+        if (target === "file" && menuOpen) {
+          return {
+            found: true,
+            selector: "#f",
+            rect: { x: 10, y: 50, w: 200, h: 24 },
+            isSubmenu: true,
+            matchedLabel: "File",
+            candidates: [],
+            inMenu: true,
+            nativeButton: false,
+          };
+        }
+        if (target === "new design" && menuOpen) {
+          return {
+            found: true,
+            selector: "#nd",
+            rect: { x: 230, y: 50, w: 180, h: 24 },
+            isSubmenu: false,
+            matchedLabel: "New design",
+            candidates: [],
+            inMenu: true,
+            nativeButton: false,
+          };
+        }
+        return { found: false, isSubmenu: false, matchedLabel: "", candidates: [] };
+      },
+      close: () => {},
+    };
+    const res = await runMenuPath({
+      tabSession: s,
+      path: ["Main menu", "File", "New design"],
+      sleep: noSleep,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.steps.map((x) => `${x.label}:${x.action}`)).toEqual([
+      "Main menu:click",
+      "File:hover",
+      "New design:click",
+    ]);
+  });
+});

@@ -140,6 +140,45 @@ describe("runFprobe offline", () => {
     expect(parsed.plan.targetIds).toEqual(["t-new"]);
   });
 
+  test("--observe flags parse on click, key and menu without touching action flags", () => {
+    const spec = {
+      tab: "string",
+      selector: "string",
+      axName: "string",
+      path: "string",
+      key: "string",
+      observe: "boolean",
+      observeSelector: "string",
+      observeDepth: "string",
+      observeSettleMs: "string",
+    } as const;
+    const click = parseFprobeArgs(
+      ["--tab", "t1", "--ax-name", "Assets", "--observe", "--observe-settle-ms", "800"],
+      spec
+    );
+    expect(click.values.observe).toBe(true);
+    expect(click.values.observeSettleMs).toBe("800");
+    expect(click.values.axName).toBe("Assets");
+
+    const menu = parseFprobeArgs(
+      [
+        "--tab",
+        "t1",
+        "--path",
+        "Main menu",
+        "--path",
+        "Plugins",
+        "--observe",
+        "--observe-selector",
+        "[role=menu]",
+      ],
+      spec
+    );
+    expect(menu.values.path).toEqual(["Main menu", "Plugins"]);
+    expect(menu.values.observe).toBe(true);
+    expect(menu.values.observeSelector).toBe("[role=menu]");
+  });
+
   test("help with no args returns 2 and explicit help returns 0", async () => {
     const originalWrite = process.stdout.write.bind(process.stdout);
     process.stdout.write = (() => true) as unknown as typeof process.stdout.write;

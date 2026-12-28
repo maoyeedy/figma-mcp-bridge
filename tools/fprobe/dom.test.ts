@@ -331,3 +331,25 @@ describe("dumpAxTree", () => {
     await expect(dumpAxTree(s, { filter: "[" })).rejects.toThrow("Invalid AX filter regex");
   });
 });
+
+describe("resolveKeyStroke & modifier sendKey", () => {
+  it("resolves Ctrl+z, Shift+1 and plain 'r' with correct VK/code/modifier bits", async () => {
+    const { resolveKeyStroke } = await import("./dom.ts");
+    expect(resolveKeyStroke("Control+z")).toMatchObject({
+      main: { key: "z", code: "KeyZ", windowsVirtualKeyCode: 90 },
+      modifiers: 2,
+    });
+    expect(resolveKeyStroke("Shift+1")).toMatchObject({
+      main: { key: "!", code: "Digit1", windowsVirtualKeyCode: 49 },
+      modifiers: 8,
+    });
+    expect(resolveKeyStroke("r")).toMatchObject({ main: { key: "r", code: "KeyR" }, modifiers: 0 });
+
+    const s = fakeSession();
+    await sendKey(s, "Control+z");
+    const types = s.sends.map(
+      (c) => `${c.params?.type}:${c.params?.key}:${c.params?.modifiers ?? 0}`
+    );
+    expect(types).toEqual(["keyDown:Control:2", "keyDown:z:2", "keyUp:z:2", "keyUp:Control:0"]);
+  });
+});

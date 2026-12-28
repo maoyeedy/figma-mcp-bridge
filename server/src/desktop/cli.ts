@@ -15,6 +15,7 @@ const USAGE = `usage: figma-mcp-bridge [command]
   open [file] [--restart]           start Figma and the bridge plugin; no-op when connected
        [--plugin <name>]            start another plugin instead
        [--new design|board]         create a new Design file or FigJam board and run the plugin in it
+       [--adapt-for-screen-reader]  turn on Mirror DOM on that tab (session-only, not saved)
   export [file] [out.zip]           export a design file for offline reading (default: ~/Downloads)
          [--page <name>]            only the pages whose name contains this
   call <tool> [json] [-n ids] [-f fileKey] [--strict]
@@ -56,6 +57,7 @@ async function run(command: string, args: string[]): Promise<number> {
           restart: { type: "boolean" },
           plugin: { type: "string" },
           new: { type: "string" },
+          "adapt-for-screen-reader": { type: "boolean" },
         },
       });
       if (positionals.length > 1) throw new Error(`open takes one file\n\n${USAGE}`);
@@ -71,6 +73,7 @@ async function run(command: string, args: string[]): Promise<number> {
           restart: values.restart,
           plugin: values.plugin,
           create: values.new,
+          adaptForScreenReader: values["adapt-for-screen-reader"] ? true : undefined,
         },
         progress
       );
