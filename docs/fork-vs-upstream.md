@@ -44,23 +44,23 @@ In short: upstream is an MCP server you install, plus a Figma plugin you import 
 
 Each is one or a few lines in an upstream file. The build stays green without most of them.
 
-| File                                   | Hook                                                                                           | Lost, it means                                                    |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `server/src/index.ts`                  | `process.argv.length > 2` -> `runCli`                                                          | every command silently starts a server                            |
-| `server/src/index.ts`                  | `registerSelected`, `registerDesktopTools`                                                     | no `open_figma`, no core set                                      |
-| `server/src/index.ts`                  | `REMOTE_HOSTS` check                                                                           | one variable opens the bridge to the network                      |
-| `server/src/bridge.ts`                 | "No plugin connected" text                                                                     | agents ask the user instead of starting Figma                     |
-| `server/src/tools.ts`                  | `run_script` handler and description, `spillLargeScreenshots`, scale 1                         | `codePath` and `args` fail, export breaks; images flood context   |
-| `server/src/schema.ts`                 | `run_script` fields, `get_screenshot` scale in `rpcToArgs`                                     | the same                                                          |
-| `plugin/src/main/runScript.ts`         | `openPage`, `beginTransaction`, `formatScriptError`, `args`                                    | the same                                                          |
-| `plugin/src/main/appearance/fills.ts`  | `describeDroppedPaintRefs`                                                                     | bindings vanish without a word                                    |
-| `plugin/src/ui/App.tsx`                | `ui-ready` on mount                                                                            | the plugin sometimes never connects                               |
-| `server/package.json`                  | `name`, `version`, links, `scripts` (`just sync` keeps them)                                   | publishes under a foreign name, or without the plugin             |
-| `server/tsconfig.build.json`           | `exclude` of tests                                                                             | the build fails on `bun:test`                                     |
-| `server/src/schema.ts`                 | GRID enum/fields in `setAutoLayoutInput` and its grid refines                                  | GRID calls fail validation or `rowCount` throws under auto-tracks |
-| `server/src/leader.ts`                 | `runScriptEnabled` and `connectedFiles` in `/ping` JSON                                        | `status`/`setup` report `run_script` state as unknown             |
-| `server/src/tools.ts`                  | `set_auto_layout` GRID description, `resolveSvgSource` + `fetchRemoteSvgBytes` in `create_svg` | GRID is undocumented; Iconify/URL SVGs are read as file paths     |
-| `plugin/src/main/layout/autoLayout.ts` | GRID gap/count/autoTracks/track-size handling (`isGridTarget`)                                 | grid gaps ignored; `itemSpacing` written instead                  |
+| File                                   | Hook                                                                                           | Lost, it means                                                        |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `server/src/index.ts`                  | `process.argv.length > 2` -> `runCli`                                                          | every command silently starts a server                                |
+| `server/src/index.ts`                  | `registerSelected`, `registerDesktopTools`                                                     | no `open_figma`, no core set                                          |
+| `server/src/index.ts`                  | `REMOTE_HOSTS` check                                                                           | one variable opens the bridge to the network                          |
+| `server/src/bridge.ts`                 | "No plugin connected" text                                                                     | agents ask the user instead of starting Figma                         |
+| `server/src/tools.ts`                  | `run_script` handler and description, `spillLargeScreenshots`, scale 1                         | `codePath` and `args` fail, export breaks; images flood context       |
+| `server/src/schema.ts`                 | `run_script` fields, `get_screenshot` scale in `rpcToArgs`                                     | the same                                                              |
+| `plugin/src/main/runScript.ts`         | `openPage`, `beginTransaction`, `formatScriptError`, `args`                                    | the same                                                              |
+| `plugin/src/main/appearance/fills.ts`  | `describeDroppedPaintRefs`                                                                     | bindings vanish without a word                                        |
+| `plugin/src/ui/App.tsx`                | `ui-ready` on mount                                                                            | the plugin sometimes never connects                                   |
+| `server/package.json`                  | `name`, `version`, links, `scripts` (`just sync` keeps them)                                   | publishes under a foreign name, or without the plugin                 |
+| `server/tsconfig.build.json`           | `exclude` of tests                                                                             | the build fails on `bun:test`                                         |
+| `server/src/schema.ts`                 | GRID enum/fields in `setAutoLayoutInput` and its grid refines                                  | GRID calls fail validation or `rowCount` throws under auto-tracks     |
+| `server/src/leader.ts`                 | `runScriptEnabled` and `connectedFiles` in `/ping` JSON; `create_svg` `source` -> `svgText`    | `status`/`setup` report `run_script` unknown; `call create_svg` fails |
+| `server/src/tools.ts`                  | `set_auto_layout` GRID description, `resolveSvgSource` + `fetchRemoteSvgBytes` in `create_svg` | GRID is undocumented; Iconify/URL SVGs are read as file paths         |
+| `plugin/src/main/layout/autoLayout.ts` | GRID gap/count/autoTracks/track-size handling (`isGridTarget`)                                 | grid gaps ignored; `itemSpacing` written instead                      |
 
 Tests notice a lost `codePath`, `args`, `page`, `transaction`, screenshot scale or test exclude. Check the others by hand.
 

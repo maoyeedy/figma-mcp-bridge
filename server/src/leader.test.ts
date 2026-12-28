@@ -10,6 +10,40 @@ afterEach(() => {
   delete process.env.FIGMA_BRIDGE_ENABLE_RUN_SCRIPT;
 });
 
+test("/rpc create_svg resolves inline source and workspace files into svgText", async () => {
+  const { url } = await startLeader();
+  const sent: unknown[] = [];
+  const bridge = leader!.getBridge() as unknown as {
+    sendWithParams: (...args: unknown[]) => Promise<{ data: unknown }>;
+  };
+  bridge.sendWithParams = async (...args) => {
+    sent.push(args);
+    return { data: { ok: true } };
+  };
+
+  const callRpc = (params: Record<string, unknown>) =>
+    fetch(`${url}/rpc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "create_svg", params }),
+    });
+
+  const inline = '<svg width="10" height="10"><rect width="10" height="10"/></svg>';
+  const okRes = await callRpc({ source: inline, name: "Inline" });
+  expect(okRes.status).toBe(200);
+  expect(await okRes.json()).toEqual({ data: { ok: true } });
+  expect(sent[0]).toEqual([
+    "create_svg",
+    undefined,
+    { name: "Inline", svgText: inline },
+    undefined,
+  ]);
+
+  const htmlRes = await callRpc({ source: "<html><body>not svg</body></html>" });
+  const htmlBody = (await htmlRes.json()) as { error?: string };
+  expect(htmlBody.error).toContain("<svg>");
+});
+
 async function startLeader(): Promise<{ url: string }> {
   leader = new Leader(0, "127.0.0.1");
   await leader.start();

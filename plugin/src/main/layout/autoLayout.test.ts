@@ -23,7 +23,15 @@ let node: FakeNode;
 const writes: string[] = [];
 
 function trackedTrack(t: FakeTrack): FakeTrack {
-  return new Proxy(t, {
+  // Figma's GridTrackSize properties are non-configurable host accessors: `delete` throws.
+  const obj: FakeTrack = { ...t };
+  Object.defineProperties(obj, {
+    type: { value: t.type, writable: true, configurable: false, enumerable: true },
+    ...(t.value !== undefined
+      ? { value: { value: t.value, writable: true, configurable: false, enumerable: true } }
+      : {}),
+  });
+  return new Proxy(obj, {
     set(obj, prop, value) {
       writes.push(`track.${String(prop)}=${JSON.stringify(value)}`);
       (obj as Record<string, unknown>)[String(prop)] = value;
@@ -130,7 +138,10 @@ test("GRID sets counts, gaps, sizes and autoTracks without touching itemSpacing"
     { type: "FIXED", value: 120 },
     { type: "FLEX", value: 2 },
   ]);
-  expect(node.gridRowSizes).toEqual([{ type: "HUG" }, { type: "FLEX", value: 1 }]);
+  expect(node.gridRowSizes).toEqual([
+    { type: "HUG", value: 1 }, // Figma keeps value: 1 on HUG tracks
+    { type: "FLEX", value: 1 },
+  ]);
   expect(result.applied).toMatchObject({
     layoutMode: "GRID",
     gridColumnCount: 2,

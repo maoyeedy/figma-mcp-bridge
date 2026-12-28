@@ -73,7 +73,7 @@ test("Iconify name fetches the exact iconify URL and caches for repeated calls",
   for (let i = 0; i < 3; i++) {
     expect(await resolveSvgSource("lucide:home", "/ws", deps)).toBe(SVG);
   }
-  expect(calls.fetched).toEqual(["https://api.iconify.design/lucide/home.svg"]);
+  expect(calls.fetched).toEqual(["https://api.iconify.design/lucide/home.svg?width=24&height=24"]);
   expect(calls.local).toEqual([]);
 });
 

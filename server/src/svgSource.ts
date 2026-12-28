@@ -100,7 +100,8 @@ export async function resolveSvgSource(
   const trimmed = source.trim();
   const icon = parseIconifyName(trimmed);
   if (icon) {
-    const url = `${ICONIFY_API_ORIGIN}/${icon.prefix}/${icon.name}.svg`;
+    // Iconify defaults to width="1em" height="1em" (which Figma imports at 12px); ask for 24x24.
+    const url = `${ICONIFY_API_ORIGIN}/${icon.prefix}/${icon.name}.svg?width=24&height=24`;
     const now = Date.now();
     const cached = iconifyCache.get(url);
     if (cached && cached.expiresAt > now) {

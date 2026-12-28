@@ -3,7 +3,7 @@ import { BlockList } from "node:net";
 import type { Duplex } from "node:stream";
 import { Bridge } from "./bridge.js";
 import { validateRpc } from "./schema.js";
-import { executeSaveScreenshots, isRunScriptEnabled } from "./tools.js";
+import { executeSaveScreenshots, isRunScriptEnabled, resolveCreateSvgText } from "./tools.js";
 import type { ScreenshotSender } from "./tools.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
@@ -108,7 +108,7 @@ export class Leader {
     });
     req.on("end", async () => {
       try {
-        const rpcReq: RPCRequest = JSON.parse(body);
+        let rpcReq: RPCRequest = JSON.parse(body);
 
         // Handle list_files as a special RPC (not forwarded to plugin)
         if (rpcReq.tool === "list_files") {
@@ -126,6 +126,22 @@ export class Leader {
               "run_script is disabled: the bridge process connected to Figma was started without FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1. Set it in every MCP client config that runs the bridge, then restart them.",
           });
           return;
+        }
+
+        // Fork: accept `source` (Iconify name, URL, workspace file or inline SVG) on /rpc too;
+        // the plugin receives only resolved `svgText`.
+        if (
+          rpcReq.tool === "create_svg" &&
+          rpcReq.params !== undefined &&
+          typeof rpcReq.params.source === "string"
+        ) {
+          const { source, svgText: _ignored, ...rest } = rpcReq.params;
+          const svgText = await resolveCreateSvgText(source, process.cwd()).catch(
+            (err: unknown) => {
+              throw new Error(err instanceof Error ? err.message : String(err));
+            }
+          );
+          rpcReq = { ...rpcReq, params: { ...rest, svgText } };
         }
 
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);

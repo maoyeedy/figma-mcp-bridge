@@ -268,15 +268,93 @@ async function findPage(
  * Clicks Main menu > Plugins (> Development) > plugin over the debug port. There is no launch API,
  * injected OS keys are ignored, and Quick Actions would send an unmatched name to Figma's AI.
  */
-async function startPlugin(page: Page, plugin: string): Promise<void> {
+export async function startPlugin(page: Page, plugin: string): Promise<void> {
   const session = await connect(page);
-  const click = async (element: string, timeoutMs: number): Promise<boolean> => {
-    const expression = `(() => { const e = ${element}; e?.click(); return !!e; })()`;
-    const clicked = async (): Promise<boolean> => (await session.evaluate(expression)) === true;
-    return (await until(clicked, timeoutMs, 100)) ?? false;
+  // Figma's FPL submenus ignore .click(); CDP mouse hover / ArrowRight opens them and a CDP mouse
+  // click activates leaf items. innerText includes icon glyphs (warning signs, chevrons), so
+  // labels are compared after stripping non-alphanumeric prefixes.
+  const findRect = (name: string): string => `(() => {
+    const clean = (s) => s.replace(/^[^\\p{L}\\p{N}]+/u, '').split('\\n')[0].trim();
+    const e = [...document.querySelectorAll('[role^=menuitem]')].find((el) => {
+      const r = el.getClientRects();
+      return r.length && r[0].width > 0 && clean(el.innerText) === ${JSON.stringify(name)};
+    });
+    if (!e) return null;
+    const r = e.getBoundingClientRect();
+    return { x: r.x + Math.min(r.width / 2, 40), y: r.y + r.height / 2, popup: e.getAttribute('aria-haspopup') === 'menu' };
+  })()`;
+
+  const rectOf = async (name: string, timeoutMs: number) =>
+    until(
+      async () => {
+        const r = (await session.evaluate(findRect(name))) as {
+          x: number;
+          y: number;
+          popup: boolean;
+        } | null;
+        return r || undefined;
+      },
+      timeoutMs,
+      100
+    );
+
+  const point = async (r: { x: number; y: number }, kind: "hover" | "click"): Promise<void> => {
+    await session.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: r.x,
+      y: r.y,
+      button: "none",
+    });
+    if (kind === "click") {
+      await session.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: r.x,
+        y: r.y,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+      });
+      await session.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: r.x,
+        y: r.y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
+    }
   };
-  const item = (name: string): string =>
-    `[...document.querySelectorAll('[role^=menuitem]')].find((e) => e.getClientRects().length && e.innerText.trim().split("\\n")[0] === ${JSON.stringify(name)})`;
+
+  const openSubmenu = async (name: string, timeoutMs: number): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const r = await rectOf(name, 1000);
+      if (r) {
+        await point(r, "hover");
+        await sleep(250);
+        // Return whether a later item is now visible or submenu opened via hover
+        if (!r.popup) return true;
+        const expanded = await session.evaluate(
+          `!!document.querySelector('[id$="-trigger"][aria-expanded="true"]')`
+        );
+        if (expanded) return true;
+        await point(r, "click");
+        await sleep(250);
+        const stillOpen = await rectOf(name, 200);
+        if (stillOpen) return true;
+      }
+      await sleep(150);
+    }
+    return false;
+  };
+
+  const clickLeaf = async (name: string, timeoutMs: number): Promise<boolean> => {
+    const r = await rectOf(name, timeoutMs);
+    if (!r) return false;
+    await point(r, "click");
+    return true;
+  };
+
   const closeMenus = async (): Promise<void> => {
     const key = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
     for (let i = 0; i < 3; i++) {
@@ -284,19 +362,36 @@ async function startPlugin(page: Page, plugin: string): Promise<void> {
         await session.send("Input.dispatchKeyEvent", { type, ...key });
       }
     }
+    await sleep(100);
   };
+
   const attempt = async (): Promise<string> => {
     await session.send("Page.bringToFront");
     await closeMenus();
-    if (!(await click(`document.querySelector('button[aria-label="Main menu"]')`, 20_000))) {
-      return "Figma's main menu was not found";
+    const mainMenu = await rectOfMainMenu();
+    if (!mainMenu) return "Figma's main menu was not found";
+    await point(mainMenu, "click");
+    await sleep(200);
+    if (!(await openSubmenu("Plugins", 3000))) {
+      return "the Plugins menu was not found (view-only files have no Plugins menu; open a file you can edit)";
     }
-    if (!(await click(item("Plugins"), 3000))) return "the Plugins menu was not found";
-    if (await click(item(plugin), 1000)) return "";
-    if (!(await click(item("Development"), 3000))) return "the Development menu was not found";
-    if (await click(item(plugin), 3000)) return "";
+    if (await clickLeaf(plugin, 800)) return "";
+    if (!(await openSubmenu("Development", 3000))) return "the Development menu was not found";
+    if (await clickLeaf(plugin, 3000)) return "";
     return `"${plugin}" is not in the Plugins menu; run \`figma-mcp-bridge setup\` to check the bridge plugin`;
   };
+
+  const rectOfMainMenu = async (): Promise<{ x: number; y: number } | undefined> =>
+    until(
+      async () => {
+        const r = (await session.evaluate(
+          `(() => { const b = document.querySelector('button[aria-label="Main menu"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width/2, y: r.y + r.height/2 }; })()`
+        )) as { x: number; y: number } | null;
+        return r || undefined;
+      },
+      20_000,
+      200
+    );
 
   try {
     let problem = "";

@@ -163,9 +163,10 @@ function writeGridTrackSizes(
   }
   for (let i = 0; i < sizes.length; i++) {
     const size = sizes[i];
+    // GridTrackSize properties are non-configurable host accessors: `delete` throws. HUG keeps or
+    // assigns its default value; never set value after switching to HUG (set value before type if needed).
     if (size.type === "HUG") {
       tracks[i].type = "HUG";
-      delete tracks[i].value;
     } else {
       tracks[i].type = size.type;
       tracks[i].value = size.value;

@@ -910,11 +910,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     createSvgInput.shape,
     async ({ source, fileKey, ...params }): Promise<ToolResult> => {
       try {
-        const svgText = await resolveSvgSource(source, process.cwd(), {
-          maxBytes: MAX_SVG_BYTES,
-          readLocalFile: (path, root) => readWorkspaceFile(path, root, MAX_SVG_BYTES, "SVG source"),
-          fetchRemoteSvg: fetchRemoteSvgBytes,
-        });
+        const svgText = await resolveCreateSvgText(source, process.cwd());
         return await renderResponse(() =>
           node.sendWithParams("create_svg", undefined, { ...params, svgText }, fileKey)
         );
@@ -1664,6 +1660,18 @@ async function downloadImage(
       resp.destroy();
     }
   }
+}
+
+/**
+ * Resolves `create_svg` `source` into SVG markup. Used by the MCP tool and by the leader's `/rpc`
+ * handler, so `figma-mcp-bridge call create_svg '{"source":...}'` also resolves Iconify names and URLs.
+ */
+export function resolveCreateSvgText(source: string, workspaceRoot: string): Promise<string> {
+  return resolveSvgSource(source, workspaceRoot, {
+    maxBytes: MAX_SVG_BYTES,
+    readLocalFile: (file, root) => readWorkspaceFile(file, root, MAX_SVG_BYTES, "SVG source"),
+    fetchRemoteSvg: fetchRemoteSvgBytes,
+  });
 }
 
 /** Fetches a remote SVG on the MCP server with SSRF, redirect, timeout and size guards. */
