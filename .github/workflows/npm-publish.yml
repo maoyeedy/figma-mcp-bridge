@@ -22,14 +22,7 @@ jobs:
           # Trusted publishing needs npm 11.5.1 or later, which Node 24 ships
           node-version: 24
           registry-url: https://registry.npmjs.org/
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.5.0"
-      - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: server
-      - run: bun install --frozen-lockfile
-        working-directory: plugin
+      - uses: ./.github/actions/setup-workspace
       - run: bun run check
       # Fail before publishing when the build regenerates a tracked file differently
       - run: git diff --exit-code
@@ -37,6 +30,7 @@ jobs:
       - run: |
           node server/dist/index.js --help
           node server/dist/index.js recipe list
+          bun tools/fprobe.ts --help
       # No token: npm trusts this workflow through OIDC and adds provenance itself
       - run: npm publish --access public
         working-directory: server

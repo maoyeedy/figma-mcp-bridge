@@ -2,8 +2,8 @@
   "mcpServers": {
     "figma-bridge": {
       "type": "stdio",
-      "command": "figma-mcp-bridge",
-      "args": [],
+      "command": "node",
+      "args": ["tools/mcp-local.mjs"],
       "env": {
         "FIGMA_BRIDGE_ENABLE_RUN_SCRIPT": "1",
         "FIGMA_BRIDGE_TOOLS": "core"

@@ -20,28 +20,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.5.0"
-
-      - name: Install root dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Install server dependencies
-        working-directory: server
-        run: bun install --frozen-lockfile
-
-      - name: Install plugin dependencies
-        working-directory: plugin
-        run: bun install --frozen-lockfile
+      - name: Set up Bun workspace
+        uses: ./.github/actions/setup-workspace
 
       # Builds, typechecks (bun check), lints (bun lint), checks formatting (bun fmt)
-      # and runs the server and plugin tests.
+      # and runs the server, plugin and tools tests.
       - name: Run check
         run: bun run check
 
-      - name: Smoke-test built CLI under plain Node (engines.node >= 20)
+      - name: Smoke-test built CLI and probe CLI under plain Node (engines.node >= 20)
         run: |
           node server/dist/index.js --help | grep -q "usage: figma-mcp-bridge"
           node server/dist/index.js recipe list
+          bun tools/fprobe.ts --help | grep -q "usage: bun tools/fprobe.ts"

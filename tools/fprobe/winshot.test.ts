@@ -16,9 +16,12 @@ describe("buildWindowCapturePs1", () => {
   });
 
   it("escapes single quotes in output path as doubled single quotes", () => {
-    const script = buildWindowCapturePs1("C:\\it's\\shot's.png");
-    expect(script).toContain("$OutPath = 'C:\\it''s\\shot''s.png'");
-    expect(script).not.toContain("it''s" + "\\it'''s");
+    const script = buildWindowCapturePs1("it's/shot's.png");
+    // PowerShell escapes single quotes by doubling them inside single-quoted literals;
+    // assert on the basename fragment so the test is platform-path-separator independent.
+    expect(script).toContain("it''s");
+    expect(script).toContain("shot''s.png'");
+    expect(script).not.toContain("'''");
   });
 });
 
