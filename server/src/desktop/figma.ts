@@ -174,7 +174,9 @@ export function writeShortcut({ exe }: FigmaInstall): void {
 
 /** Opens a shortcut or link through the shell, detached so Figma outlives this process. */
 export function shellOpen(target: string): void {
-  const [command, args] =
-    process.platform === "win32" ? ["cmd", ["/c", "start", "", target]] : ["open", [target]];
-  spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  spawn("cmd", ["/c", "start", "", target], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  }).unref();
 }

@@ -22,8 +22,7 @@ function confirm(question: string): Promise<boolean> {
 if (read(["git", "branch", "--show-current"]) !== "main") fail("not on main");
 if (read(["git", "status", "--porcelain"])) fail("uncommitted changes; commit them first");
 const { version } = await Bun.file(`${root}/server/package.json`).json();
-// Plain v* tags belong to upstream and would collide on the next sync.
-const tag = `fork-v${version}`;
+const tag = `v${version}`;
 const repo = "maoyeedy/figma-mcp-bridge";
 if (read(["git", "ls-remote", "--tags", "origin", tag])) {
   fail(`${tag} exists; next: raise the version in server/package.json`);

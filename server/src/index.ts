@@ -9,7 +9,7 @@ import { registerTools } from "./tools.js";
 import { registerSelected } from "./toolset.js";
 import { VERSION } from "./version.js";
 
-// Overridable so a fork/test instance can run beside a stock 1994 bridge
+// Overridable so a test instance can run beside a running 1994 bridge
 // without joining its leader election. The plugin must be built with the
 // matching VITE_FIGMA_BRIDGE_WS URL (which must also be listed in the
 // plugin manifest's networkAccess.allowedDomains).

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import hoppLogo from "./assets/hopp-logo.png";
 import type { PluginStatus, ServerRequest, UiMessage } from "../shared/protocol";
 
 // `||` (not `??`) so an empty build-time value falls back to the default.
@@ -232,21 +231,7 @@ export default function App() {
 
         <div className="footer">
           {statusBadge}
-          <a
-            href="https://www.gethopp.app/?ref=figma-mcp-bridge"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="branding"
-          >
-            <img src={hoppLogo} alt="Hopp" className="logo" />
-            <span className="sponsored-text">
-              Sponsored by Hopp
-              <br />
-              The best open-source
-              <br />
-              pair-programming app
-            </span>
-          </a>
+          <span className="product-mark">Figma MCP Bridge</span>
         </div>
       </div>
     </div>

@@ -14,6 +14,7 @@ const USAGE = `usage: figma-mcp-bridge [command]
   setup [--apply]                   check what Figma desktop needs for the bridge; --apply does it
   open [file] [--restart]           start Figma and the bridge plugin; no-op when connected
        [--plugin <name>]            start another plugin instead
+       [--new design|board]         create a new Design file or FigJam board and run the plugin in it
   export [file] [out.zip]           export a design file for offline reading (default: ~/Downloads)
          [--page <name>]            only the pages whose name contains this
   call <tool> [json] [-n ids] [-f fileKey]
@@ -51,10 +52,30 @@ async function run(command: string, args: string[]): Promise<number> {
       const { values, positionals } = parseArgs({
         args,
         allowPositionals: true,
-        options: { restart: { type: "boolean" }, plugin: { type: "string" } },
+        options: {
+          restart: { type: "boolean" },
+          plugin: { type: "string" },
+          new: { type: "string" },
+        },
       });
       if (positionals.length > 1) throw new Error(`open takes one file\n\n${USAGE}`);
-      console.log((await openFigma({ file: positionals[0], ...values }, progress)).summary);
+      if (values.new !== undefined && values.new !== "design" && values.new !== "board") {
+        throw new Error(`--new must be "design" or "board"\n\n${USAGE}`);
+      }
+      if (values.new && positionals[0]) {
+        throw new Error(`open takes either a file or --new, not both\n\n${USAGE}`);
+      }
+      const created = await openFigma(
+        {
+          file: positionals[0],
+          restart: values.restart,
+          plugin: values.plugin,
+          create: values.new,
+        },
+        progress
+      );
+      console.log(created.summary);
+      if (created.url && values.new) console.log("url: " + created.url);
       return 0;
     }
     case "export": {

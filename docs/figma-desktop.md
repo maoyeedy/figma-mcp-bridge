@@ -34,7 +34,14 @@ being installed.
 3. It brings the wanted design or FigJam board tab forward (`figma.com/board/<key>` links and `figma://board/<key>` deep links are supported alongside `/design/` and `/file/`), because a background tab has no Plugins menu.
 4. It updates the plugin folder when the package carries a different or later plugin, never when the installed stamp is a strictly newer version.
 5. It closes the bridge plugin in that file. This needs `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` on the server that owns port 1994. Other files stay connected, except when `--plugin` starts a different plugin. If closing fails (for example `run_script` is disabled) or the old plugin is still connected after 10 seconds, `open` stops with an error instead of starting a second copy beside the old one.
-6. It clicks Main menu > Plugins > Development > the plugin (CDP mouse events for FPL submenus, which ignore `.click()` in Figma 126.13.7), and waits until the server lists a new connection. On FigJam boards the menu structure is expected to be the same, but board opening has not been verified live; check `is not in the Plugins menu` errors if Figma labels the menu differently there.
+6. It drives Main menu > Plugins > Development > the plugin with CDP mouse events (FPL submenus ignore DOM `.click()` in Figma 126.13.7), and waits until the server lists a new connection. Verified live on both Design files and FigJam boards on Figma Desktop 126.13.7.
+
+## Creating new files (`open --new`)
+
+`figma-mcp-bridge open --new board` or `open --new design` (or the `open_figma` MCP tool with `create: "board" | "design"`) starts Figma with the bridge if needed, opens Figma's official `figma://board/new` or `figma://design/new` deep link and identifies the **new CDP page target by URL diff** (`findNewPage` in `server/src/desktop/open.ts`) rather than by title or file key. It then runs the plugin on that exact `Page` target and waits for its connection.
+
+- Why target diff: new files are all named `Untitled` and their local draft URL carries `?localFileKey=LOCAL_...` while `figma.fileKey` is `undefined` inside the plugin. Our plugin therefore reports a session fallback `fileKey` (`unsaved-...`) in `list_files` until the file is saved in Figma.
+- Use the `fileKey` returned in `list_files` / `open_figma` for subsequent calls, and pass `create` without `file` (the two are mutually exclusive).
 
 - Run one plugin at a time: the bridge and the Unity UI Toolkit Connector stall each other. `open --plugin "Unity UI Toolkit Connector"` switches to it, and `open` switches back.
 - A `figma.com/community/...` page has no file to open: click "Open in Figma" there and use the link of the copy.

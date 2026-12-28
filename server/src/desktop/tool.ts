@@ -7,13 +7,19 @@ export function registerDesktopTools(server: McpServer): void {
   if (process.platform !== "win32") return;
   server.tool(
     "open_figma",
-    "Start Figma desktop if it is closed, run the bridge plugin in a design file or FigJam board and wait until it is connected. Call this on 'No plugin connected' or a stuck plugin instead of asking the user. Does nothing when the plugin is already connected, unless restart is true or the installed plugin changed. Brings the Figma window to the front and can take 30 seconds.",
+    "Start Figma desktop if it is closed, or create a brand-new Design file or FigJam board with `create`, then run the bridge plugin and wait until it is connected. Call this on 'No plugin connected' or a stuck plugin instead of asking the user. Returns the connected file name and bridge fileKey (for a newly created unsaved draft fileKey starts with 'unsaved-' until saved in Figma; pass that exact key to later tools) plus the figma.com URL. Does nothing when the plugin is already connected, unless create, restart or a changed plugin applies. Takes 15-40 seconds.",
     {
       file: z
         .string()
         .optional()
         .describe(
-          "figma.com design or board link (opened when needed), file key or part of the title. Default: the visible design or board tab."
+          "figma.com design or board link (opened when needed), file key or part of the title. Default: the visible design or board tab. Mutually exclusive with create."
+        ),
+      create: z
+        .enum(["design", "board"])
+        .optional()
+        .describe(
+          "Create a brand-new file first: 'design' (Figma Design) or 'board' (FigJam board), then run the bridge plugin in it. Mutually exclusive with file."
         ),
       restart: z.boolean().optional().describe("Restart a connected but stuck plugin"),
       plugin: z
@@ -26,8 +32,14 @@ export function registerDesktopTools(server: McpServer): void {
     async (options) => {
       const lines: string[] = [];
       try {
-        const { summary } = await openFigma(options, (line) => lines.push(line));
+        const { summary, file, url } = await openFigma(options, (line) => lines.push(line));
         lines.push(summary);
+        if (file) {
+          lines.push(
+            `fileKey: ${file.fileKey} (pass as fileKey when multiple files are connected; editor: ${url?.includes("/board/") ? "figjam" : "design"})`
+          );
+        }
+        if (url) lines.push(`url: ${url}`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
       } catch (error) {
         lines.push(error instanceof Error ? error.message : String(error));

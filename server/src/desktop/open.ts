@@ -17,6 +17,8 @@ import { installPlugin, PLUGIN_NAME, pluginOutdated } from "./plugin.js";
 export interface OpenOptions {
   /** figma.com link (design or FigJam board), key or part of the title; default: the visible tab. */
   file?: string;
+  /** Create a brand-new Design file or FigJam board first, then run the plugin in it. */
+  create?: "design" | "board";
   /** Menu name of the plugin to start. */
   plugin?: string;
   /** Restart the bridge plugin although it is connected. */
@@ -47,6 +49,8 @@ export interface Opened {
   summary: string;
   /** The connected file; undefined for another plugin, or while no server can confirm it. */
   file?: ConnectedFile;
+  /** URL of the opened or newly created tab when known. */
+  url?: string;
 }
 
 /**
@@ -55,18 +59,27 @@ export interface Opened {
  * another plugin starts, because it cannot run beside the bridge.
  */
 export async function openFigma(
-  { file = "", plugin = PLUGIN_NAME, restart = false }: OpenOptions,
+  { file = "", create, plugin = PLUGIN_NAME, restart = false }: OpenOptions,
   log: Log
 ): Promise<Opened> {
+  if (create && file) {
+    throw new Error("open: pass either a file link/title or create ('design'|'board'), not both");
+  }
+  if (create !== undefined && create !== "design" && create !== "board") {
+    throw new Error(`open: create must be "design" or "board", got ${JSON.stringify(create)}`);
+  }
   const isBridge = plugin === PLUGIN_NAME;
+  const outdated = pluginOutdated();
+
+  if (create) {
+    return openNewFile(create, { plugin, isBridge, outdated }, log);
+  }
   const { key: linkKey, kind } = parseFigmaLink(file);
   if (!linkKey && file.includes("://")) {
     throw new Error(
       "only figma.com/design, figma.com/file or figma.com/board links can be opened; pass part of the title instead"
     );
   }
-  const outdated = pluginOutdated();
-
   const attached = await connectedFiles();
   // The plugin cannot always tell its real file key, so a link only matches by restarting there.
   const wanted = attached.find((f) => f.fileKey === (linkKey ?? file) || f.fileName.includes(file));
@@ -106,7 +119,104 @@ export async function openFigma(
   if (!connected) {
     throw new Error(`the plugin started in ${page.title} but did not connect within 30s`);
   }
-  return { summary: "connected: " + name(connected), file: connected };
+  return { summary: "connected: " + name(connected), file: connected, url: page.url };
+}
+
+/** Picks the settled tab opened by `figma://<kind>/new`: a CDP page URL with a real file key. */
+export function findNewPage(
+  beforeUrls: ReadonlySet<string>,
+  pages: Page[],
+  kind: "design" | "board"
+): Page | undefined {
+  const pattern =
+    kind === "design"
+      ? /figma\.com\/(design|file)\/[0-9a-zA-Z]{12,}\//
+      : /figma\.com\/board\/[0-9a-zA-Z]{12,}\//;
+  return pages.find(({ url }) => !beforeUrls.has(url) && pattern.test(url));
+}
+
+/** Extracts localFileKey (preserved across /board/new -> /board/<key>/ navigation) if present. */
+function localDraftId(url: string): string | undefined {
+  return new URLSearchParams(url.split("?")[1] ?? "").get("localFileKey") ?? undefined;
+}
+
+/**
+ * Creates a new Design file or FigJam board via Figma's official `figma://<kind>/new` deep link,
+ * then identifies the new tab by CDP target diff (never by title, since new files are all "Untitled"
+ * and unsaved local drafts have no figma.fileKey), runs the plugin and waits for its socket.
+ */
+async function openNewFile(
+  kind: "design" | "board",
+  { plugin, isBridge, outdated }: { plugin: string; isBridge: boolean; outdated: boolean },
+  log: Log
+): Promise<Opened> {
+  await ensureFigma(log);
+  if (outdated) {
+    installPlugin();
+    log("updated the installed plugin to this version");
+  }
+  const beforeUrls = new Set((await listPages()).map((p) => p.url));
+  shellOpen(`figma://${kind}/new`);
+  log(`asked Figma for a new ${kind === "board" ? "FigJam board" : "Design file"}`);
+
+  // The new tab starts at /board/new?localFileKey=LOCAL_... then navigates to /<kind>/<key>/;
+  // its CDP target id can change during that navigation, so track the stable localFileKey.
+  const firstUrl = await until(async () => {
+    const found = (await listPages()).find(
+      ({ url }) => !beforeUrls.has(url) && localDraftId(url) !== undefined
+    );
+    return found && (await isVisible(found)) ? found : undefined;
+  }, 60_000);
+  if (!firstUrl) {
+    throw new Error(
+      `Figma did not open a visible new ${kind} tab within 60s (sign in to Figma desktop and check the window)`
+    );
+  }
+  const draftId = localDraftId(firstUrl.url)!;
+  log(`opening new ${kind} tab (local draft ${draftId})`);
+
+  const page = await until(async () => {
+    const match = findNewPage(beforeUrls, await listPages(), kind);
+    const byDraft = (await listPages()).find((t) => localDraftId(t.url) === draftId);
+    const settled =
+      byDraft && !byDraft.url.includes(`/${kind === "board" ? "board" : "design"}/new`)
+        ? byDraft
+        : match;
+    return settled && (await isVisible(settled)) ? settled : undefined;
+  }, 30_000);
+  if (!page) {
+    throw new Error(`the new ${kind} tab did not finish loading its URL within 30s`);
+  }
+  log(`opened ${page.url}`);
+
+  await closeBridge(isBridge ? [] : await connectedFiles(), log, isBridge, page);
+  const others = new Set((await connectedFiles()).map((f) => f.fileKey));
+  await startPlugin(page, plugin);
+  if (!isBridge) {
+    return { summary: `started "${plugin}" in new ${kind} tab ${page.title}`, url: page.url };
+  }
+  if (!(await bridgeVersion())) {
+    return {
+      summary: `started the plugin in new ${kind} tab; it connects once an MCP client runs the server (url: ${page.url})`,
+      url: page.url,
+    };
+  }
+  const connected = await until(async () => {
+    const fresh = (await connectedFiles()).filter((f) => !others.has(f.fileKey));
+    if (fresh.length === 0) return undefined;
+    await sleep(1500);
+    const again = (await connectedFiles()).filter((f) => !others.has(f.fileKey));
+    return again.length === 1 ? again[0] : fresh.length === 1 ? fresh[0] : undefined;
+  }, 30_000);
+  if (!connected) {
+    throw new Error(`the plugin started in ${page.title} but did not connect within 30s`);
+  }
+  const saved = !connected.fileKey.startsWith("unsaved-");
+  return {
+    summary: `connected: ${name(connected)}${saved ? "" : " (unsaved local draft; save with Ctrl+S in Figma to persist)"} [url: ${page.url}]`,
+    file: connected,
+    url: page.url,
+  };
 }
 
 const name = ({ fileName, fileKey }: ConnectedFile): string => `${fileName} (${fileKey})`;
@@ -130,9 +240,6 @@ async function ensureFigma(log: Log): Promise<boolean> {
   if (owner) {
     if (/figma/i.test(owner)) return false;
     throw new Error(`port ${CDP_PORT} belongs to another program (${owner}); close it and retry`);
-  }
-  if (process.platform !== "win32") {
-    throw new Error(`start Figma with --remote-debugging-port=${CDP_PORT}, then retry`);
   }
   if (figmaRunning()) {
     throw new Error(

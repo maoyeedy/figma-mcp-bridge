@@ -5,7 +5,7 @@ import path from "node:path";
 import { VERSION } from "../version.js";
 import { CALL_USAGE, parseCall } from "./client.js";
 import { newestApp, patchBuffer, patchFigma, patchState, portBlockers } from "./figma.js";
-import { parseFigmaLink, shows } from "./open.js";
+import { findNewPage, parseFigmaLink, shows } from "./open.js";
 import {
   bundledPluginHash,
   isNewer,
@@ -134,6 +134,46 @@ test("FigJam board and design links parse, and shows() matches board tabs", () =
       { fileName: "Other", fileKey: "k1" }
     )
   ).toBe(true);
+});
+
+describe("findNewPage (create new file)", () => {
+  const oldBoard = {
+    type: "page",
+    title: "Untitled - FigJam",
+    url: "https://www.figma.com/board/OldBoard11111/Untitled?t=abc",
+    webSocketDebuggerUrl: "ws://old",
+  };
+
+  test("picks only the newly appeared tab of the requested kind, never by title", () => {
+    const newBoard = {
+      ...oldBoard,
+      url: "https://www.figma.com/board/NewBoard22222/Untitled?t=def&localFileKey=LOCAL_abc",
+      webSocketDebuggerUrl: "ws://new",
+    };
+    const designTab = {
+      ...oldBoard,
+      title: "Untitled - Figma",
+      url: "https://www.figma.com/design/NewDesign33333/Untitled?localFileKey=LOCAL_def",
+    };
+    const pages = [oldBoard, designTab, newBoard];
+    expect(findNewPage(new Set([oldBoard.url]), pages, "board")?.webSocketDebuggerUrl).toBe(
+      "ws://new"
+    );
+    expect(findNewPage(new Set([oldBoard.url]), pages, "design")?.url).toBe(designTab.url);
+  });
+
+  test("never returns an intermediate /board/new or /design/new redirect URL", () => {
+    const before = new Set<string>();
+    const boardNew = {
+      ...oldBoard,
+      url: "https://www.figma.com/board/new?t=xyz&localFileKey=LOCAL_1",
+    };
+    const designNew = { ...oldBoard, url: "https://www.figma.com/design/new?t=abc" };
+    expect(findNewPage(before, [boardNew], "board")).toBeUndefined();
+    expect(findNewPage(before, [designNew], "design")).toBeUndefined();
+    const ready = { ...oldBoard, url: "https://www.figma.com/board/ReadyBoard12345/Untitled" };
+    expect(findNewPage(before, [boardNew, ready], "board")?.url).toBe(ready.url);
+  });
 });
 
 test("only a font helper whose parent owns the debug port is ended", () => {

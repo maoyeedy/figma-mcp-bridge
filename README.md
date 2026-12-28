@@ -1,6 +1,6 @@
 # Figma MCP Bridge
 
-[![Pairing with Hopp](https://gethopp.app/git/hopp-shield.svg?ref=hopp-repo)](https://gethopp.app)
+A Windows + Figma Desktop bridge that lets AI agents read and modify Figma Design files and FigJam boards through MCP, the command line and reusable `run_script` recipes -- without Figma REST API rate limits. Maintained independently since v0.3.0 (see [CREDITS.md](./CREDITS.md)).
 
 - [Demo](#demo)
 - [Quick Start](#quick-start)
@@ -29,7 +29,7 @@
 <br/>
 
 > [!NOTE]  
-> Requires the Figma desktop app (macOS/Windows). The browser version of Figma does not support importing development plugins.
+> Requires **Windows 10/11 and Figma Desktop** (`Figma.exe`). The browser version cannot run development plugins, and macOS/Linux are not supported targets.
 
 While other amazing Figma MCP servers like [Figma-Context-MCP](https://github.com/GLips/Figma-Context-MCP/) exist, one issues is the [API limiting](https://github.com/GLips/Figma-Context-MCP/issues/258) for free users.
 
@@ -39,7 +39,7 @@ Figma MCP Bridge is a solution to this problem. It is a plugin + MCP server that
 
 It supports **multiple Figma files connected simultaneously**; open the plugin in each file and your AI agent can query any of them by `fileKey`. Single-file setups work exactly as before with no changes required.
 
-It also includes a small, opt-in set of **write tools** for safe agent-driven edits — see [Available Tools](#available-tools) below.
+It includes full **read and write tools** (components, variables, styles, prototypes, FigJam, SVG/image/HTML import, motion, `run_script`), leader/follower multiplexing across multiple open files, automatic Windows setup/repair and an agent skill with reusable recipes.
 
 ## Demo
 
@@ -57,7 +57,7 @@ Install the server globally with Bun:
 bun add -g figma-mcp-bridge
 ```
 
-Then add the following to your AI tool's MCP configuration (e.g. Cursor, Windsurf, Claude Desktop). Setting `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT` lets the agent write scripts for anything no ready-made tool covers; adding `FIGMA_BRIDGE_TOOLS: "core"` trims the tool list from 85 to 10 (~3,000 tokens instead of ~30,000). On Windows, omit `FIGMA_BRIDGE_TOOLS` if you prefer the full tool list out of the box:
+Then add the following to your AI tool's MCP configuration (e.g. Cursor, Windsurf, Claude Desktop). Setting `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT` lets the agent write scripts for anything no ready-made tool covers; adding `FIGMA_BRIDGE_TOOLS: "core"` trims the tool list from 85 to 10 (~3,000 tokens instead of ~30,000). Omit `FIGMA_BRIDGE_TOOLS` if you prefer the full tool list out of the box:
 
 ```json
 {
@@ -78,16 +78,14 @@ The `figma-mcp-bridge` command resolves from Bun's global bin directory, so it k
 
 ### 2. Add the Figma plugin
 
-The package carries the plugin. On Windows, quit Figma and run:
+The package carries the plugin. Quit Figma (from the tray icon too, or close via `Browser.close`) and run:
 
 ```bash
 figma-mcp-bridge setup          # shows what would change
 figma-mcp-bridge setup --apply
 ```
 
-This imports the plugin into Figma and lets the bridge start Figma by itself; see [Starting Figma](#starting-figma-windows) for what it changes.
-
-On macOS, or to do it by hand, go to `Plugins > Development > Import plugin from manifest` in Figma and select `dist/plugin/manifest.json` in the installed package. The same plugin runs in Figma design files, Dev Mode (read-only), and FigJam boards.
+This imports the plugin into Figma and lets the bridge start Figma by itself; see [Starting Figma](#starting-figma-windows) for what it changes. The plugin runs in Figma Design, Dev Mode (read-only), and FigJam boards.
 
 ### 3. Start using it 🎉
 
@@ -105,7 +103,9 @@ After `figma-mcp-bridge setup --apply`, nobody has to start the plugin by hand. 
 figma-mcp-bridge status [--json]             # read-only health check: patch, port 9222, plugin, server, run_script
 figma-mcp-bridge open                       # start Figma and the plugin; no-op when connected
 figma-mcp-bridge open "<link or title>"     # in a given file (design, file or board link, or title fragment)
-figma-mcp-bridge open --restart             # restart the plugin (also needed after closeBridge errors)
+figma-mcp-bridge open --new board           # create a new FigJam board and run the plugin in it
+figma-mcp-bridge open --new design          # create a new Design file and run the plugin in it
+figma-mcp-bridge open --restart             # restart the plugin
 figma-mcp-bridge export                     # the open file as a zip an agent can read offline (needs run_script)
 figma-mcp-bridge export --page "Buttons"    # only the pages with that name
 figma-mcp-bridge call list_files            # any bridge tool, while an AI session runs the bridge
@@ -113,7 +113,16 @@ figma-mcp-bridge recipe list                # list bundled run_script recipes (a
 figma-mcp-bridge recipe tidy-canvas --args '{"mode":"grid"}'
 ```
 
-`open` needs `run_script` enabled on the bridge server that owns port 1994 in order to close the old plugin before starting the new one; if that flag is missing it fails with an explanation instead of leaving two copies running. `open` accepts `figma.com/design` and `figma.com/board` links (board support is best-effort).
+`open` needs `run_script` enabled on the bridge server that owns port 1994 in order to close the old plugin before restarting it in the same file; if that flag is missing it fails with an explanation instead of leaving two copies running. `open` accepts `figma.com/design` and `figma.com/board` links (both verified live on Figma Desktop 126.13.x).
+
+### Creating new Design files and FigJam boards
+
+Agents can create and immediately connect to a brand-new file with the existing `open_figma` tool (no extra tool tokens):
+
+- `open_figma({ create: "board" })` -- creates a new FigJam board via `figma://board/new`, runs the bridge plugin in it and returns its `fileKey`, editor type and URL.
+- `open_figma({ create: "design" })` -- creates a new Figma Design file via `figma://design/new` and does the same.
+
+Newly created files open as unsaved local drafts: their bridge `fileKey` is a session key starting with `unsaved-` until saved in Figma (Ctrl+S). Use the returned `fileKey` for subsequent tool calls when several files are connected. `open --new board` / `open --new design` does the same from a shell.
 
 ## Agent skill and recipes
 
@@ -147,17 +156,17 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 
 **Works in:** Figma Design, Dev Mode and FigJam (read-only).
 
-| Tool                 | Description                                                            |
-| -------------------- | ---------------------------------------------------------------------- |
-| `open_figma`         | Start Figma and the plugin when none is connected (Windows)            |
-| `list_files`         | List all connected Figma files (supports multi-file workflows)         |
-| `get_metadata`       | Get file name, pages, and current page info                            |
-| `get_document`       | Get the current Figma page document tree                               |
-| `get_node`           | Get a specific Figma node by ID (colon format, e.g. `4029:12345`)      |
-| `get_design_context` | Get a depth-limited tree optimized for understanding design context    |
-| `get_layout_tree`    | Read absolute transforms and layout bounds for every node under a root |
-| `get_screenshot`     | Export nodes as PNG/SVG/JPG/PDF (base64-encoded)                       |
-| `save_screenshots`   | Export and save screenshots directly to the local filesystem           |
+| Tool                 | Description                                                                                                |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `open_figma`         | Start Figma and the plugin, or create a new Design file / FigJam board (`create`) and run the plugin in it |
+| `list_files`         | List all connected Figma files (supports multi-file workflows)                                             |
+| `get_metadata`       | Get file name, pages, and current page info                                                                |
+| `get_document`       | Get the current Figma page document tree                                                                   |
+| `get_node`           | Get a specific Figma node by ID (colon format, e.g. `4029:12345`)                                          |
+| `get_design_context` | Get a depth-limited tree optimized for understanding design context                                        |
+| `get_layout_tree`    | Read absolute transforms and layout bounds for every node under a root                                     |
+| `get_screenshot`     | Export nodes as PNG/SVG/JPG/PDF (base64-encoded)                                                           |
+| `save_screenshots`   | Export and save screenshots directly to the local filesystem                                               |
 
 - `get_layout_tree` and `get_screenshot` are separate calls, so the document can change between them.
 - `get_screenshot` accepts `nodeId` or `nodeIds`; omit both to export the current selection.
@@ -403,7 +412,7 @@ With the current write surface, an agent can build a basic slide deck in a new e
 
 An agent can also build a small design system natively: variable collections with light and dark modes, tokens bound to spacing, radii, typography and colors, paint, text and effect styles, components with properties, full variant matrices, instances, and prototype flows.
 
-Not built-in tools yet: library (team) components, styles, and variables, comments and version history. Per-segment text styling and vector boolean operations are covered by the bundled recipes `set-text-ranges` and `boolean-shapes` (or `run_script`); icons from Iconify are covered directly by `create_svg` (`source: "lucide:home"`).
+Not built-in tools yet: library (team) components, styles, and variables, and comments/version history. Per-segment text styling and vector boolean operations are covered by the bundled recipes `set-text-ranges` and `boolean-shapes` (or `run_script`); icons from Iconify are covered directly by `create_svg` (`source: "lucide:home"`). New files and boards are created by `open_figma` (`create: "design" | "board"`) or `figma-mcp-bridge open --new`.
 
 ## Local development
 
@@ -427,6 +436,10 @@ cd figma-mcp-bridge && bun install
 
 `just install` builds the plugin and the server, copies them over the globally installed package and updates the plugin in Figma, so your MCP configuration stays the same as for the release. `just build` only builds, and `just check` runs the whole gate. `bun add -g --force figma-mcp-bridge` brings the release back.
 
+Never probe with a bare `figma-mcp-bridge ...` right after `just build`: the binary on PATH is Bun's global install, so it still runs old code until synced. Run live CLI probes with `just cli <command> [args...]` (builds server, refreshes only the global CLI without touching plugin files, and forwards exit codes) or `just install` when the plugin itself changed. A running bridge server on port 1994 also keeps serving the code it started with until restarted.
+
+See `docs/architecture.md` for module boundaries and the live-probed Figma desktop internals (deep-link new-file routes, FPL menu driving, unsaved `fileKey` fallback, `GridTrackSize` rules), `docs/figma-desktop.md` for setup/repair and `docs/plugin-api-traps.md` for instance/slot API traps. `CREDITS.md` lists origin and reference credits. Releases use `just release` after raising `version` in `server/package.json` (tags `v<version>`).
+
 ### Code style
 
 The repo uses Bun 1.5's built-in toolchain: `bun check` for types, `bun lint` for lint and `bun fmt` for formatting (it reads `.prettierrc` and `.prettierignore`). CI runs `bun run check` on every push and pull request; there are no Git hooks. You can run the steps manually:
@@ -445,7 +458,7 @@ bun run check       # build, typecheck, lint, format check and tests
 Figma-MCP-Bridge/
 ├── plugin/   # Figma plugin (TypeScript/React)
 │   └── src/
-│       ├── main/     # Sandbox: entry point, dispatcher, operation registry, one folder per Figma domain
+│       ├── main/     # Sandbox: code.ts entry, dispatcher, operation registry, one folder per Figma domain
 │       ├── ui/       # Plugin window: WebSocket relay to the MCP server
 │       └── shared/   # Message types shared by the UI and the sandbox
 └── server/   # MCP server (TypeScript/Node.js)

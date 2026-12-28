@@ -1,4 +1,4 @@
-# Tasks for working on the fork. Using the bridge needs no clone: see `figma-mcp-bridge --help`.
+# Tasks for developing figma-mcp-bridge. Using it needs no clone: see `figma-mcp-bridge --help`.
 # Scripts live in tools/, named after their recipe.
 
 set quiet
@@ -6,8 +6,8 @@ set quiet
 [windows]
 set shell := ["pwsh", "-NoLogo", "-NoProfile", "-CommandWithArgs"]
 
-# team Figma build, installed by figma-install
-figma_version := "126.12.8"
+# verified Figma desktop build, pinned by figma-install
+figma_version := "126.13.7"
 
 [private]
 default:
@@ -25,10 +25,14 @@ check:
 install: build
     bun tools/install.ts
 
-# newest upstream tag against this fork; --apply merges it
-[positional-arguments]
-sync *args:
-    bun tools/sync.ts @($args | Select-Object -Skip 1)
+# build and refresh only the global figma-mcp-bridge CLI (never touches plugin files or Figma)
+sync-cli:
+    bun tools/build-server.ts
+    bun tools/install.ts --cli-only
+
+# build, refresh the global CLI, then run `figma-mcp-bridge <args>` so tests never hit a stale binary
+cli +args:
+    node tools/run-cli.mjs {{ args }}; [Environment]::Exit({{ "$" }}LASTEXITCODE)
 
 # push main and publish server/package.json's version to npm through a GitHub release
 release:
@@ -38,6 +42,6 @@ release:
 docs query:
     ctx7 docs /websites/developers_figma_plugins "{{ query }}"
 
-# install the team Figma build (winget) and block winget upgrades; a no-op when present
+# pin Figma desktop to a verified build with winget and block winget upgrades (Figma self-updates anyway)
 figma-install:
     bun tools/figma-install.ts "{{ figma_version }}"

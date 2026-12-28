@@ -23,10 +23,8 @@ const getFileKey = (): string => {
   if (!cachedFallbackFileKey) {
     cachedFallbackFileKey = generateFallbackFileKey();
     console.warn(
-      `[figma-mcp-bridge] figma.fileKey unavailable for "${figma.root.name}". ` +
-        `Using session fallback key "${cachedFallbackFileKey}". ` +
-        `If you encounter this in a built plugin, please report at ` +
-        `https://github.com/gethopp/figma-mcp-bridge/issues with steps to reproduce.`
+      `[figma-mcp-bridge] figma.fileKey unavailable for "${figma.root.name}" (unsaved local draft). ` +
+        `Using session fallback key "${cachedFallbackFileKey}".`
     );
   }
   return cachedFallbackFileKey;

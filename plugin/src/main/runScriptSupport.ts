@@ -1,4 +1,4 @@
-/** Fork additions to run_script, kept apart from runScript.ts so upstream merges stay small. */
+/** Shared helpers for run_script: page switching, transaction rollback and script-relative errors. */
 
 /** Lines the AsyncFunction wrapper adds before the script body in `<input>` stack positions. */
 const SCRIPT_LINE_OFFSET = 2;

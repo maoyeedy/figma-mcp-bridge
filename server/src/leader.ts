@@ -128,7 +128,7 @@ export class Leader {
           return;
         }
 
-        // Fork: accept `source` (Iconify name, URL, workspace file or inline SVG) on /rpc too;
+        // Bridge: accept `source` (Iconify name, URL, workspace file or inline SVG) on /rpc too;
         // the plugin receives only resolved `svgText`.
         if (
           rpcReq.tool === "create_svg" &&

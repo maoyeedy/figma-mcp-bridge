@@ -5,7 +5,7 @@ description: Control Figma via MCP bridge (figma-mcp-bridge) and run_script. Use
 
 # figma-bridge
 
-Practical guide to driving this fork of `figma-mcp-bridge` (MCP + CLI `figma-mcp-bridge` + Figma plugin).
+Practical guide to driving `figma-mcp-bridge` on Windows + Figma Desktop (MCP + CLI + plugin, Design and FigJam).
 Reference recipes live in `recipes/` next to this file; index with args and return shapes in
 `recipes/README.md`.
 
@@ -13,11 +13,17 @@ Reference recipes live in `recipes/` next to this file; index with args and retu
 
 1. Call `list_files` first. If several files are connected, pass `fileKey` on subsequent calls so you
    edit the right document. `get_metadata` reports pages, current page and editor context.
-2. On **"No plugin connected"** (Windows): do NOT ask the user to click menus. Call the `open_figma`
-   MCP tool, or from a shell run `figma-mcp-bridge open` (or `figma-mcp-bridge open "<link or title>"`
-   for a specific file). If the plugin looks stuck, use `open_figma` / `figma-mcp-bridge open --restart`.
-   `open` accepts `figma.com/design` and `figma.com/board` links (boards are best-effort), and needs
-   `run_script` enabled on the leader that owns port 1994 to close/restart the plugin (step 5 of `open`).
+2. On **"No plugin connected"**: do NOT ask the user to click menus. Call the `open_figma` MCP tool,
+   or run `figma-mcp-bridge open` (or `figma-mcp-bridge open "<link or title>"` for a specific file).
+   `open` accepts `figma.com/design` and `figma.com/board` links, and needs `run_script` enabled on
+   the leader that owns port 1994 to close/restart a plugin already running there.
+   - Need a **brand-new** file or board? Use `open_figma` with `{ "create": "board" }` (FigJam) or
+     `{ "create": "design" }` (Design), or CLI `figma-mcp-bridge open --new board` / `open --new design`.
+     It opens Figma's official `figma://<kind>/new` deep link, finds the new tab by CDP URL diff and
+     runs the plugin in it. `create` and `file` are mutually exclusive.
+   - New files are unsaved drafts (`fileKey` starts with `unsaved-` until Ctrl+S in Figma, while the
+     URL has `localFileKey=LOCAL_...`). Always use the `fileKey` returned by `open_figma` or
+     `list_files` for later calls -- never guess by `Untitled` title or the URL key alone.
 3. Diagnostics and setup:
    - `figma-mcp-bridge status [--json]` (exit `0` ready, `2` needs action) reports Figma debug port /
      `app.asar` patch state, bridge server version on port 1994, `run_script` enabled state and
@@ -28,10 +34,8 @@ Reference recipes live in `recipes/` next to this file; index with args and retu
      to `%LOCALAPPDATA%/figma-mcp-bridge/plugin` and registers it in Figma `settings.json`.
    - If `open` fails with "Figma is running without the debug port", Figma was started from the
      everyday shortcut (or is still in the tray): quit from the tray icon, then `open`.
-   - **macOS / Linux**: full `open` automation is Windows-only and the `open_figma` tool is
-     Windows-only. Setup on macOS/Linux is manual: `Plugins > Development > Import plugin from
-manifest...` choosing `dist/plugin/manifest.json` in the installed package, then run the plugin
-     inside Figma.
+   - Only Windows + Figma Desktop is supported; view-only Community files hide the Plugins menu, so
+     pass a link of a file you can edit.
 4. "run_script is disabled" from the bridge: set `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT: "1"` in EVERY MCP
    client's config and restart those clients. The first client to start owns leader port 1994 and
    its `run_script` flag governs `/rpc` and `call` until that client exits.
@@ -42,14 +46,14 @@ Full tool schemas cost ~30,000 tokens per session; `FIGMA_BRIDGE_TOOLS: "core"` 
 tokens for 10 MCP tools:
 
 - `run_script`: your main multi-step read/write engine via `codePath` + `args` (bundled recipes below).
-- `open_figma`: start Figma + bridge plugin on Windows when disconnected.
+- `open_figma`: start Figma + bridge plugin when disconnected, or create a new file (`create: "board" | "design"`).
 - `list_files`: connected files and their `fileKey`s.
 - `get_metadata`: pages, current page, file info -- cheap orientation before touching anything.
 - `get_selection`: what the user has selected right now (ids, types, names).
 - `get_node`: serialized details of specific node ids (fills, variables, component props, styles).
 - `get_layout_tree`: absolute transforms and layout bounds for every node under a root. Best cheap
   check for overlaps, clipping, alignment and sizing -- far cheaper than screenshots.
-- `get_screenshot`: PNG/SVG/JPG/PDF of `nodeId` or `nodeIds` (default scale is 1 in this fork).
+- `get_screenshot`: PNG/SVG/JPG/PDF of `nodeId` or `nodeIds` (default scale is 1 here).
   Large image results spill to `.shots/` instead of flooding context.
 - `save_screenshots`: exports screenshots straight to files inside the MCP server's cwd
   (`.shots/` or cwd; refuses to overwrite unless item sets `overwrite: true`) without base64 in
@@ -120,7 +124,8 @@ server advertises over MCP; it never disables `/rpc` tools.
   - Dev Mode is read-only: write tools and plugin writes are refused there.
   - Tools carry Design/FigJam guards (`create_frame` etc. are Design-only; `addMode` is Design-only).
   - `run_script` executes raw API calls: branch on `figma.editorType` yourself and don't create
-    variables/modes in FigJam. `open` also only handles design files, not FigJam boards.
+    variables/modes in FigJam. Use FigJam tools (`create_sticky`, `create_shape_with_text`,
+    `create_connector`, `create_section`) or branch inside `run_script` on `figma.editorType`.
 - Plan limits: Starter plans allow **1 mode per variable collection**. `addMode` throws
   `"Limited to 1 modes only"` past that. Catch it and report `"SKIPPED - plan limit"` cleanly (or
   re-create a single-mode collection if the first collection creation partially failed), rather
@@ -176,7 +181,7 @@ server advertises over MCP; it never disables `/rpc` tools.
 - Variable binding pitfalls: `setBoundVariable` / `bind_variables` binds fields, but **re-setting
   `node.fills = [...]` drops variable bindings** on fills (and strokes likewise). To recolor a bound
   layer, set a new binding via `bind_variables` instead of overwriting `fills` when you want to
-  preserve the binding, or rebind after replacing `fills`. This fork added `droppedBindings` to
+  preserve the binding, or rebind after replacing `fills`. The bridge reports `droppedBindings` to
   `set_solid_fill` and `set_gradient_fill` responses -- check `droppedBindings` in the result; if
   non-empty, your fill call detached a variable/style binding and you must rebind it.
 

@@ -1,7 +1,7 @@
 {
   "name": "figma-mcp-bridge",
-  "version": "0.2.1",
-  "description": "MCP server that bridges Figma plugin data to AI tools without hitting API rate limits",
+  "version": "0.3.0",
+  "description": "Windows-focused MCP server and CLI that bridge Figma Desktop and FigJam to AI agents",
   "type": "module",
   "packageManager": "bun@1.5.0",
   "bin": {

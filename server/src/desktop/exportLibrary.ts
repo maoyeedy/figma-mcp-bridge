@@ -444,11 +444,8 @@ export async function exportLibrary(
     save("README.md", index.join("\n") + "\n");
 
     const out = path.resolve(target ?? path.join(homedir(), "Downloads", name + ".zip"));
-    // bsdtar writes zip; on Windows name it in full, Git Bash puts GNU tar first.
-    const tar =
-      process.platform === "win32"
-        ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32/tar.exe")
-        : "tar";
+    // bsdtar writes zip; name it in full because Git Bash puts GNU tar first.
+    const tar = path.join(process.env.SystemRoot ?? "C:/Windows", "System32/tar.exe");
     const zip = spawnSync(tar, ["-a", "-cf", out, "-C", work, name], {
       encoding: "utf8",
       windowsHide: true,
