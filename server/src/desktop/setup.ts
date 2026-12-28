@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { VERSION } from "../version.js";
-import { bridgeVersion, connectedFiles } from "./client.js";
+import { bridgeInfo, connectedFiles } from "./client.js";
 import {
   debugPortOwner,
   figmaRunning,
@@ -40,10 +40,18 @@ export async function setup(apply: boolean, log: Log): Promise<number> {
   const running = figmaRunning();
   const port = running && (await debugPortOwner()) ? "with" : "without";
   log(`figma   ${figma.version}, ${running ? `running ${port} the debug port` : "closed"}`);
-  const server = await bridgeVersion();
+  const info = await bridgeInfo();
+  const server = info ? (info.version ?? "unknown") : undefined;
   const files = (await connectedFiles()).map((f) => f.fileName).join(", ") || "no file";
+  const runScript = !info
+    ? ""
+    : info.runScriptEnabled === undefined
+      ? ", run_script unknown (old server, restart client)"
+      : info.runScriptEnabled
+        ? ", run_script enabled"
+        : ", run_script DISABLED (set FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1 and restart MCP clients)";
   log(
-    `bridge  ${VERSION}, ${server ? `server ${server} connected to ${files}` : "no server running"}`
+    `bridge  ${VERSION}, ${server ? `server ${server} connected to ${files}${runScript}` : "no server running"}`
   );
 
   const settings = readSettings();

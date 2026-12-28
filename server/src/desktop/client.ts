@@ -17,16 +17,33 @@ export interface CallRequest {
 export const CALL_USAGE =
   "usage: figma-mcp-bridge call <tool> [params json] [-n <nodeId>,<nodeId>] [-f <fileKey>]";
 
-const base = `http://localhost:${process.env.FIGMA_BRIDGE_PORT ?? 1994}`;
+const base = `http://127.0.0.1:${process.env.FIGMA_BRIDGE_PORT ?? 1994}`;
 
-export async function bridgeVersion(): Promise<string | undefined> {
+export interface BridgeInfo {
+  version?: string;
+  runScriptEnabled?: boolean;
+}
+
+export async function bridgeInfo(): Promise<BridgeInfo | undefined> {
   try {
     const res = await fetch(base + "/ping", { signal: AbortSignal.timeout(2000) });
-    const { version } = (await res.json()) as { version?: string };
-    return version ?? "unknown";
+    if (!res.ok) return undefined;
+    const { version, runScriptEnabled } = (await res.json()) as {
+      version?: string;
+      runScriptEnabled?: boolean;
+    };
+    return {
+      version: version ?? "unknown",
+      ...(typeof runScriptEnabled === "boolean" && { runScriptEnabled }),
+    };
   } catch {
     return undefined;
   }
+}
+
+export async function bridgeVersion(): Promise<string | undefined> {
+  const info = await bridgeInfo();
+  return info ? (info.version ?? "unknown") : undefined;
 }
 
 export async function call<T>(request: CallRequest, timeoutMs = 200_000): Promise<T> {
@@ -39,11 +56,21 @@ export async function call<T>(request: CallRequest, timeoutMs = 200_000): Promis
     if (error instanceof TypeError) {
       throw new Error("no bridge server is running; it runs while an AI session with it is open");
     }
-    throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`bridge request failed (${request.tool}): ${detail}`);
   });
-  const { data, error } = (await res.json()) as { data: T; error?: string };
-  if (error) throw new Error(error);
-  return data;
+  const text = await res.text();
+  let body: { data: T; error?: string };
+  try {
+    body = JSON.parse(text) as { data: T; error?: string };
+  } catch {
+    throw new Error(
+      `bridge server returned a non-JSON response for ${request.tool} (HTTP ${res.status}): ${text.slice(0, 200)}`
+    );
+  }
+  if (body.error) throw new Error(body.error);
+  if (!res.ok) throw new Error(`bridge server returned HTTP ${res.status} for ${request.tool}`);
+  return body.data;
 }
 
 /** Files with a running plugin; empty when no server is up. */

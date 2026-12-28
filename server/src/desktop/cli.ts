@@ -3,10 +3,13 @@ import { call, parseCall } from "./client.js";
 import { exportLibrary } from "./exportLibrary.js";
 import { openFigma } from "./open.js";
 import { setup } from "./setup.js";
+import { buildStatusReport, defaultStatusDeps, formatStatus } from "./status.js";
 
 const USAGE = `usage: figma-mcp-bridge [command]
 
   (none)                            run the MCP server on stdio
+  status [--json]                   read-only health check of Figma, plugin and bridge server
+                                    (exit 0 ready, 2 needs setup/open, 1 error)
   setup [--apply]                   check what Figma desktop needs for the bridge; --apply does it
   open [file] [--restart]           start Figma and the bridge plugin; no-op when connected
        [--plugin <name>]            start another plugin instead
@@ -22,6 +25,20 @@ const progress = (line: string): void => console.error(line);
 
 async function run(command: string, args: string[]): Promise<number> {
   switch (command) {
+    case "status": {
+      const { values } = parseArgs({ args, options: { json: { type: "boolean" } } });
+      const json = values.json ?? false;
+      try {
+        const report = await buildStatusReport(defaultStatusDeps());
+        console.log(formatStatus(report, json));
+        return report.exitCode;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (json) console.log(JSON.stringify({ ok: false, exitCode: 1, error: message }, null, 2));
+        else console.error("error: " + message);
+        return 1;
+      }
+    }
     case "setup": {
       const { values } = parseArgs({ args, options: { apply: { type: "boolean" } } });
       return setup(values.apply ?? false, console.log);

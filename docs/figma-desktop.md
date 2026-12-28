@@ -15,14 +15,26 @@ How the bridge sets up, starts and repairs Figma desktop on Windows. Commands: `
 
 The first and last need Figma closed: it locks or rewrites those files.
 
+## `status`
+
+`figma-mcp-bridge status [--json]` checks everything without changing anything: Figma's version and running
+state, the `app.asar` patch state, who holds port 9222, the `Figma (bridge)` shortcut, plugin file
+freshness and its installed stamp, whether the plugin import is in `%APPDATA%/Figma/settings.json`,
+and on port 1994 the bridge server's version, its `run_script` state and connected files.
+
+Exit codes: `0` when the bridge is ready to use (patched, running with debug port, plugin current and
+imported, server running with `run_script` enabled and at least one file connected), `2` when setup or
+`open` is still needed (the `next:` line says what to run), `1` on an unexpected error such as Figma not
+being installed.
+
 ## What `open` does
 
-1. It stops at once when the plugin is connected to the wanted file, unless `--restart` is given or the package carries a later plugin.
+1. It stops at once when the plugin is connected to the wanted file, unless `--restart` is given or the package carries a different or later plugin. Rebuilt plugin files change a content hash in `version.txt`, so a `just install` rebuild is detected even when the version did not change.
 2. When Figma is closed, it patches a new `app.asar` if Figma updated itself, ends a leftover `figma_agent.exe` that still holds port 9222, then starts the `Figma (bridge)` shortcut.
-3. It brings the wanted design tab forward, because a background tab has no Plugins menu.
-4. It updates the plugin folder when the package carries a later plugin, never for the same or an older one.
-5. It closes the bridge plugin in that file. This needs `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` on the server that owns port 1994. Other files stay connected, except when `--plugin` starts a different plugin.
-6. It clicks Main menu > Plugins > Development > the plugin, and waits until the server lists a new connection.
+3. It brings the wanted design or FigJam board tab forward (`figma.com/board/<key>` links and `figma://board/<key>` deep links are supported alongside `/design/` and `/file/`), because a background tab has no Plugins menu.
+4. It updates the plugin folder when the package carries a different or later plugin, never when the installed stamp is a strictly newer version.
+5. It closes the bridge plugin in that file. This needs `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` on the server that owns port 1994. Other files stay connected, except when `--plugin` starts a different plugin. If closing fails (for example `run_script` is disabled) or the old plugin is still connected after 10 seconds, `open` stops with an error instead of starting a second copy beside the old one.
+6. It clicks Main menu > Plugins > Development > the plugin, and waits until the server lists a new connection. On FigJam boards the menu structure is expected to be the same, but board opening has not been verified live; check `is not in the Plugins menu` errors if Figma labels the menu differently there.
 
 - Run one plugin at a time: the bridge and the Unity UI Toolkit Connector stall each other. `open --plugin "Unity UI Toolkit Connector"` switches to it, and `open` switches back.
 - A `figma.com/community/...` page has no file to open: click "Open in Figma" there and use the link of the copy.
@@ -39,6 +51,9 @@ The first and last need Figma closed: it locks or rewrites those files.
 | `the debug-port patch does not fit`       | Figma changed its startup code                                                                       | Update the two strings in `server/src/desktop/figma.ts`                                    |
 | `is not in the Plugins menu`              | The import is missing or points at a moved folder                                                    | `figma-mcp-bridge setup`                                                                   |
 | `run_script is disabled`                  | The server that owns port 1994 was started without the variable                                      | Set `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` in every client's config, restart them              |
+| `could not close the old plugin` (`run_script is disabled`) | `open` could not close the running bridge plugin because port 1994's server lacks `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1` | Set the variable in every MCP client's config and restart those clients (run `status` to confirm `run_script: yes`), or quit the plugin by hand and rerun `open` |
+| Rebuilt plugin did not restart on `open`  | Previously `open` compared version numbers only, so a rebuild with the same version was skipped      | Fixed: `version.txt` stores a content hash of the bundled plugin, so `open` updates and restarts a rebuilt plugin; run `figma-mcp-bridge status` to compare stamp and files |
+| Server version differs from package in `status` | The oldest running MCP client still owns port 1994 and answers `/ping` with its own server version | Restart the MCP clients (e.g. `/mcp` reconnect) so the current package's server owns port 1994 |
 
 ### Quit Figma
 

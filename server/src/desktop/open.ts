@@ -15,7 +15,7 @@ import {
 import { installPlugin, PLUGIN_NAME, pluginOutdated } from "./plugin.js";
 
 export interface OpenOptions {
-  /** figma.com link, file key or part of the title; default: the visible design tab. */
+  /** figma.com link (design or FigJam board), key or part of the title; default: the visible tab. */
   file?: string;
   /** Menu name of the plugin to start. */
   plugin?: string;
@@ -59,9 +59,11 @@ export async function openFigma(
   log: Log
 ): Promise<Opened> {
   const isBridge = plugin === PLUGIN_NAME;
-  const linkKey = file.match(/^https:\/\/(?:www\.)?figma\.com\/(?:design|file)\/(\w+)/)?.[1];
+  const { key: linkKey, kind } = parseFigmaLink(file);
   if (!linkKey && file.includes("://")) {
-    throw new Error("only figma.com/design links can be opened; pass part of the title instead");
+    throw new Error(
+      "only figma.com/design, figma.com/file or figma.com/board links can be opened; pass part of the title instead"
+    );
   }
   const outdated = pluginOutdated();
 
@@ -73,13 +75,18 @@ export async function openFigma(
   }
 
   const started = await ensureFigma(log);
-  const page = await findPage(linkKey ?? file, linkKey, started);
+  const page = await findPage(linkKey ?? file, linkKey, started, kind === "board");
   if (outdated) {
     installPlugin();
     log("updated the installed plugin to this version");
   }
   // Close only what is in the way, and only now that the target is known to exist.
-  await closeBridge(isBridge ? attached.filter((f) => shows(page, f)) : attached, log);
+  await closeBridge(
+    isBridge ? attached.filter((f) => shows(page, f)) : attached,
+    log,
+    isBridge,
+    page
+  );
   const others = new Set((await connectedFiles()).map((f) => f.fileKey));
   await startPlugin(page, plugin);
   if (!isBridge) return { summary: `started "${plugin}" in ${page.title}` };
@@ -103,6 +110,15 @@ export async function openFigma(
 }
 
 const name = ({ fileName, fileKey }: ConnectedFile): string => `${fileName} (${fileKey})`;
+
+/** Parses a Figma URL into its key and kind (design, file or board); empty when it is not a link. */
+export function parseFigmaLink(link: string): {
+  key?: string;
+  kind?: "design" | "file" | "board";
+} {
+  const match = link.match(/^https:\/\/(?:www\.)?figma\.com\/(design|file|board)\/(\w+)/);
+  return match ? { key: match[2], kind: match[1] as "design" | "file" | "board" } : {};
+}
 
 /** Whether a tab shows a connected file. Tab titles read "<file name> - Figma", with an en dash. */
 export const shows = (page: Pick<Page, "url" | "title">, file: ConnectedFile): boolean =>
@@ -148,20 +164,50 @@ async function ensureFigma(log: Log): Promise<boolean> {
 
 /**
  * Figma has no outside API to close a plugin, so each one closes itself. The delay lets the
- * run_script reply leave before the socket goes down.
+ * run_script reply leave before the socket goes down. Throws when closing fails or files stay open.
  */
-async function closeBridge(files: ConnectedFile[], log: Log): Promise<void> {
+async function closeBridge(
+  files: ConnectedFile[],
+  log: Log,
+  mustClose: boolean,
+  page: Pick<Page, "url" | "title">
+): Promise<void> {
+  const failures: string[] = [];
+  let disabled = false;
   for (const { fileKey, fileName } of files) {
     const code = "setTimeout(() => figma.closePlugin(), 300); return 'closing';";
     try {
       await call({ tool: "run_script", params: { code }, fileKey }, 5000);
       log(`closed the plugin in ${fileName}`);
     } catch (error) {
-      log(`could not close the plugin in ${fileName}: ${String(error)}`);
+      const detail = error instanceof Error ? error.message : String(error);
+      if (/run_script is (?:disabled|not enabled)/i.test(detail)) disabled = true;
+      failures.push(`${fileName} (${fileKey}): ${detail}`);
+      log(`could not close the plugin in ${fileName}: ${detail}`);
     }
   }
+  if (failures.length > 0 && (mustClose || disabled)) {
+    const reason = disabled
+      ? "run_script is disabled on the bridge server that owns port 1994: it was started without FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1. Set FIGMA_BRIDGE_ENABLE_RUN_SCRIPT=1 in every MCP client's config and restart those clients, or run `figma-mcp-bridge status` to inspect the running server."
+      : "the bridge plugin could not close itself via run_script.";
+    throw new Error(
+      `could not close the old plugin before restarting it, so it was left running: ${reason}\n` +
+        failures.join("\n")
+    );
+  }
   if (files.length > 0) {
-    await until(async () => (await connectedFiles()).length === 0, 10_000, 250);
+    // Another file's bridge instance may stay connected, so only the files in `files` must go.
+    const stillAttached = async (): Promise<ConnectedFile[]> =>
+      (await connectedFiles()).filter((f) =>
+        mustClose ? shows(page, f) : files.some((wanted) => wanted.fileKey === f.fileKey)
+      );
+    await until(async () => ((await stillAttached()).length === 0 ? true : undefined), 10_000, 250);
+    const left = await stillAttached();
+    if (left.length > 0) {
+      throw new Error(
+        `the old plugin did not close within 10s; still connected: ${left.map(name).join(", ")}`
+      );
+    }
   }
 }
 
@@ -174,17 +220,19 @@ async function isVisible(page: Page): Promise<boolean> {
   }
 }
 
-/** Finds the wanted design tab and brings it forward: a background tab has no Plugins menu. */
+/** Finds the wanted design or FigJam tab and brings it forward: background tabs lack Plugins. */
 async function findPage(
   match: string,
   linkKey: string | undefined,
-  started: boolean
+  started: boolean,
+  boardLink = false
 ): Promise<Page> {
   // A restored tab keeps a /file/ link and an empty title until it is first shown.
   const candidates = async (): Promise<Page[]> =>
     (await listPages()).filter(
       ({ url, title }) =>
-        /figma\.com\/(design|file)\//.test(url) && (url.includes(match) || title.includes(match))
+        /figma\.com\/(design|file|board)\//.test(url) &&
+        (url.includes(match) || title.includes(match))
     );
   // After a start the last active tab comes back by itself, so do not switch away from it early.
   const showAfter = Date.now() + (linkKey || !started ? 0 : 10_000);
@@ -193,12 +241,18 @@ async function findPage(
     async () => {
       const pages = await candidates();
       for (const candidate of pages) {
-        if (candidate.url.includes("/design/") && (await isVisible(candidate))) return candidate;
+        if (
+          (candidate.url.includes("/design/") || candidate.url.includes("/board/")) &&
+          (await isVisible(candidate))
+        )
+          return candidate;
       }
-      const key = linkKey ?? pages[0]?.url.match(/\/(?:design|file)\/(\w+)/)?.[1];
+      const found = pages[0]?.url.match(/\/(design|file|board)\/(\w+)/);
+      const key = linkKey ?? found?.[2];
+      const kind = boardLink || found?.[1] === "board" ? "board" : "design";
       if (key && !shown && Date.now() >= showAfter) {
         shown = true;
-        shellOpen(`figma://design/${key}`);
+        shellOpen(`figma://${kind}/${key}`);
       }
       return undefined;
     },
@@ -206,7 +260,7 @@ async function findPage(
   );
   if (page) return page;
   throw new Error(
-    `no design file${match && ` matching "${match}"`} is open in Figma; pass its figma.com link`
+    `no design file or FigJam board${match && ` matching "${match}"`} is open in Figma; pass its figma.com link`
   );
 }
 
