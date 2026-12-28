@@ -98,11 +98,21 @@ export function lintRunScript(
   }
 
   if (!hasLoadAsync && !hasLoadAllPagesAsync) {
-    for (const match of clean.matchAll(/\b(?:page|p|otherPage|targetPage)\.children\b/g)) {
+    // Variables assigned from createPage() are freshly loaded in memory; currentPage is always loaded.
+    const freshPages = new Set<string>(["currentPage"]);
+    for (const m of clean.matchAll(
+      /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bcreatePage\s*\(/g
+    )) {
+      freshPages.add(m[1]);
+    }
+    for (const match of clean.matchAll(/\b([A-Za-z_$][\w$]*)\.children\b/g)) {
+      const obj = match[1];
+      if (freshPages.has(obj)) continue;
+      if (!/page/i.test(obj)) continue;
       push(
         match.index ?? 0,
         "unload-page-children",
-        `reading '${match[0].trim()}' without loadAsync() in this script can throw on non-current pages under dynamic-page; await page.loadAsync() first`
+        `reading '${match[0].trim()}' without loadAsync() in this script can throw on non-current pages under dynamic-page; await ${obj}.loadAsync() first`
       );
     }
   }
