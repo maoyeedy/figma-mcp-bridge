@@ -31,8 +31,9 @@ sync-cli:
     bun tools/install.ts --cli-only
 
 # build, refresh the global CLI, then run `figma-mcp-bridge <args>` so tests never hit a stale binary
-cli +args:
-    node tools/run-cli.mjs {{ args }}; [Environment]::Exit({{ "$" }}LASTEXITCODE)
+[positional-arguments]
+cli *args:
+    node tools/run-cli.mjs @($args | Select-Object -Skip 1); exit $LASTEXITCODE
 
 # push main and publish server/package.json's version to npm through a GitHub release
 release:

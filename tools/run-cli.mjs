@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2).filter((a) => a !== "--");
 if (args.length === 0) {
-  console.error("usage: just cli <command> [args...]");
+  console.error("next: pass at least one CLI subcommand, e.g. status or --help");
   process.exit(2);
 }
 
