@@ -18,18 +18,84 @@ export const setAutoLayout = async ({ nodeIds, params }: OperationInput<"set_aut
   if (!("layoutMode" in node)) {
     throw new Error(`Node does not support auto-layout: ${node.id}`);
   }
+  if (
+    params.gridRowCount !== undefined &&
+    params.gridRowSizes !== undefined &&
+    params.gridRowCount !== params.gridRowSizes.length
+  ) {
+    throw new Error(
+      `set_auto_layout: gridRowSizes length (${params.gridRowSizes.length}) must match gridRowCount (${params.gridRowCount}) on ${node.id}`
+    );
+  }
+  if (
+    params.gridColumnCount !== undefined &&
+    params.gridColumnSizes !== undefined &&
+    params.gridColumnCount !== params.gridColumnSizes.length
+  ) {
+    throw new Error(
+      `set_auto_layout: gridColumnSizes length (${params.gridColumnSizes.length}) must match gridColumnCount (${params.gridColumnCount}) on ${node.id}`
+    );
+  }
+  if (
+    params.gridAutoTracks === "ROWS" &&
+    (params.gridRowCount !== undefined || params.gridRowSizes !== undefined)
+  ) {
+    throw new Error(
+      `set_auto_layout: gridRowCount and gridRowSizes cannot be set together with gridAutoTracks='ROWS' on ${node.id}`
+    );
+  }
   const applied: Record<string, unknown> = {};
+  const isGridTarget =
+    params.layoutMode === "GRID" || (params.layoutMode === undefined && node.layoutMode === "GRID");
 
+  // Switch mode first so grid fields are writable and flex gaps apply to the right mode.
   if (params.layoutMode !== undefined) {
     node.layoutMode = params.layoutMode;
     applied.layoutMode = params.layoutMode;
   }
 
-  if (params.itemSpacing !== undefined) {
+  if (isGridTarget) {
+    // Figma throws on gridRowCount / rowSizes writes while gridAutoTracks is 'ROWS'.
+    const wantsManualRows = params.gridRowCount !== undefined || params.gridRowSizes !== undefined;
+    const nextAutoTracks = params.gridAutoTracks ?? (wantsManualRows ? "NONE" : undefined);
+    if (nextAutoTracks !== undefined) {
+      if (node.gridAutoTracks !== nextAutoTracks) {
+        node.gridAutoTracks = nextAutoTracks;
+      }
+      applied.gridAutoTracks = nextAutoTracks;
+    }
+
+    if (params.gridColumnGap !== undefined) {
+      node.gridColumnGap = params.gridColumnGap;
+      applied.gridColumnGap = params.gridColumnGap;
+    }
+    if (params.gridRowGap !== undefined) {
+      node.gridRowGap = params.gridRowGap;
+      applied.gridRowGap = params.gridRowGap;
+    }
+    if (params.gridColumnCount !== undefined) {
+      node.gridColumnCount = params.gridColumnCount;
+      applied.gridColumnCount = node.gridColumnCount;
+    }
+    if (params.gridRowCount !== undefined) {
+      node.gridRowCount = params.gridRowCount;
+      applied.gridRowCount = node.gridRowCount;
+    }
+    if (params.gridColumnSizes !== undefined) {
+      writeGridTrackSizes(node, "gridColumnSizes", params.gridColumnSizes, nodeId);
+      applied.gridColumnSizes = node.gridColumnSizes.map((t) => ({ ...t }));
+    }
+    if (params.gridRowSizes !== undefined) {
+      writeGridTrackSizes(node, "gridRowSizes", params.gridRowSizes, nodeId);
+      applied.gridRowSizes = node.gridRowSizes.map((t) => ({ ...t }));
+    }
+  }
+
+  if (!isGridTarget && params.itemSpacing !== undefined) {
     node.itemSpacing = params.itemSpacing;
     applied.itemSpacing = params.itemSpacing;
   }
-  if (params.counterAxisSpacing !== undefined) {
+  if (!isGridTarget && params.counterAxisSpacing !== undefined) {
     node.counterAxisSpacing = params.counterAxisSpacing;
     applied.counterAxisSpacing = params.counterAxisSpacing;
   }
@@ -80,3 +146,29 @@ export const setAutoLayout = async ({ nodeIds, params }: OperationInput<"set_aut
     applied,
   };
 };
+
+type GridTrackInput = { type: "FIXED" | "FLEX"; value: number } | { type: "HUG" };
+
+function writeGridTrackSizes(
+  node: { gridRowSizes: GridTrackSize[]; gridColumnSizes: GridTrackSize[] },
+  field: "gridRowSizes" | "gridColumnSizes",
+  sizes: GridTrackInput[],
+  nodeId: string
+): void {
+  const tracks = node[field];
+  if (tracks.length < sizes.length) {
+    throw new Error(
+      `set_auto_layout: Figma created only ${tracks.length} tracks for ${field} (need ${sizes.length}) on ${nodeId}`
+    );
+  }
+  for (let i = 0; i < sizes.length; i++) {
+    const size = sizes[i];
+    if (size.type === "HUG") {
+      tracks[i].type = "HUG";
+      delete tracks[i].value;
+    } else {
+      tracks[i].type = size.type;
+      tracks[i].value = size.value;
+    }
+  }
+}

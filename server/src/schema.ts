@@ -640,12 +640,77 @@ export const setStrokePropertiesInput = z.object({
   fileKey: fileKeyField,
 });
 
+const gridTrackSizeInput = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("FIXED"),
+    value: z.number().positive().describe("Track size in pixels"),
+  }),
+  z.object({
+    type: z.literal("FLEX"),
+    value: z
+      .number()
+      .positive()
+      .describe(
+        "Fractional track size (fr units, e.g. 1 for 1fr). Requires FIXED container sizing on that axis (not HUG)."
+      ),
+  }),
+  z.object({ type: z.literal("HUG") }),
+]);
+
 export const setAutoLayoutInput = z.object({
   nodeId: createFigmaNodeIdSchema().describe("The node ID to update (must be a frame)"),
   layoutMode: z
-    .enum(["NONE", "HORIZONTAL", "VERTICAL"])
+    .enum(["NONE", "HORIZONTAL", "VERTICAL", "GRID"])
     .optional()
-    .describe("Auto-layout direction. 'NONE' disables auto-layout."),
+    .describe(
+      "Auto-layout direction: HORIZONTAL, VERTICAL, GRID or 'NONE' to disable auto-layout."
+    ),
+  gridColumnCount: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe("GRID only: number of grid columns (>= 1). Cannot shrink below occupied columns."),
+  gridRowCount: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "GRID only: number of grid rows (>= 1). Requires gridAutoTracks='NONE' (set automatically when omitted here)."
+    ),
+  gridAutoTracks: z
+    .enum(["NONE", "ROWS"])
+    .optional()
+    .describe(
+      "GRID only: 'NONE' manages row count via gridRowCount; 'ROWS' adds/removes rows automatically with children (gridRowCount/gridRowSizes then cannot be set)."
+    ),
+  gridColumnGap: z
+    .number()
+    .min(0)
+    .optional()
+    .describe(
+      "GRID only: horizontal gap between grid columns in pixels (itemSpacing is not used)."
+    ),
+  gridRowGap: z
+    .number()
+    .min(0)
+    .optional()
+    .describe("GRID only: vertical gap between grid rows in pixels."),
+  gridColumnSizes: z
+    .array(gridTrackSizeInput)
+    .min(1)
+    .optional()
+    .describe(
+      "GRID only: column track sizes, left to right (FIXED px, FLEX fr fraction, or HUG). Length must match gridColumnCount when both are given."
+    ),
+  gridRowSizes: z
+    .array(gridTrackSizeInput)
+    .min(1)
+    .optional()
+    .describe(
+      "GRID only: row track sizes, top to bottom (FIXED px, FLEX fr fraction, or HUG). Length must match gridRowCount when both are given; implies gridAutoTracks='NONE' unless gridAutoTracks is passed."
+    ),
   itemSpacing: z
     .number()
     .optional()
@@ -1027,7 +1092,7 @@ export const createSvgInput = z.object({
     .string()
     .min(1)
     .describe(
-      "SVG source. Accepts raw <svg> markup or a local SVG file path inside the MCP server working directory."
+      "SVG source. Accepts raw <svg> markup, a workspace-local SVG file path, an Iconify icon name like 'lucide:home' (fetched from api.iconify.design), or an http(s) URL to an SVG. Remote SVGs are fetched on the MCP server (15s timeout, 2 MiB limit); they keep the SVG's own colors (often currentColor, which imports black or the parent fill)."
     ),
   name: z.string().optional().describe("Optional SVG node name"),
   parentId: createFigmaNodeIdSchema()
@@ -1953,22 +2018,50 @@ export const toolInputSchemas = {
     "At least one stroke property must be provided"
   ),
 
-  set_auto_layout: setAutoLayoutInput.refine(
-    (value) =>
-      value.layoutMode !== undefined ||
-      value.itemSpacing !== undefined ||
-      value.counterAxisSpacing !== undefined ||
-      value.paddingTop !== undefined ||
-      value.paddingRight !== undefined ||
-      value.paddingBottom !== undefined ||
-      value.paddingLeft !== undefined ||
-      value.primaryAxisAlignItems !== undefined ||
-      value.counterAxisAlignItems !== undefined ||
-      value.primaryAxisSizingMode !== undefined ||
-      value.counterAxisSizingMode !== undefined ||
-      value.layoutWrap !== undefined,
-    "At least one auto-layout property must be provided"
-  ),
+  set_auto_layout: setAutoLayoutInput
+    .refine(
+      (value) =>
+        value.layoutMode !== undefined ||
+        value.itemSpacing !== undefined ||
+        value.counterAxisSpacing !== undefined ||
+        value.paddingTop !== undefined ||
+        value.paddingRight !== undefined ||
+        value.paddingBottom !== undefined ||
+        value.paddingLeft !== undefined ||
+        value.primaryAxisAlignItems !== undefined ||
+        value.counterAxisAlignItems !== undefined ||
+        value.primaryAxisSizingMode !== undefined ||
+        value.counterAxisSizingMode !== undefined ||
+        value.layoutWrap !== undefined ||
+        value.gridColumnCount !== undefined ||
+        value.gridRowCount !== undefined ||
+        value.gridAutoTracks !== undefined ||
+        value.gridColumnGap !== undefined ||
+        value.gridRowGap !== undefined ||
+        value.gridColumnSizes !== undefined ||
+        value.gridRowSizes !== undefined,
+      "At least one auto-layout property must be provided"
+    )
+    .refine(
+      (value) =>
+        value.gridColumnCount === undefined ||
+        value.gridColumnSizes === undefined ||
+        value.gridColumnCount === value.gridColumnSizes.length,
+      "gridColumnSizes length must match gridColumnCount"
+    )
+    .refine(
+      (value) =>
+        value.gridRowCount === undefined ||
+        value.gridRowSizes === undefined ||
+        value.gridRowCount === value.gridRowSizes.length,
+      "gridRowSizes length must match gridRowCount"
+    )
+    .refine(
+      (value) =>
+        value.gridAutoTracks !== "ROWS" ||
+        (value.gridRowCount === undefined && value.gridRowSizes === undefined),
+      "gridRowCount and gridRowSizes cannot be set together with gridAutoTracks='ROWS'"
+    ),
 
   set_node_properties: setNodePropertiesInput,
 

@@ -10,6 +10,7 @@ import type { z } from "zod";
 import type { Node } from "./node.js";
 import type { PluginParamsMap } from "./schema.js";
 import { spillLargeScreenshots } from "./spillScreenshots.js";
+import { MAX_SVG_REDIRECTS, resolveSvgSource, SVG_FETCH_TIMEOUT_MS } from "./svgSource.js";
 import {
   createFrameInput,
   createImageInput,
@@ -737,7 +738,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "set_auto_layout",
-    "Configure auto-layout on a frame: direction, gap, padding, alignment, sizing modes, wrap. Set layoutMode='NONE' to disable auto-layout on the frame. Not supported on SECTION nodes (Figma's API has no section auto-layout).",
+    "Configure auto-layout on a frame: direction (HORIZONTAL, VERTICAL, GRID, NONE), flex gap (itemSpacing/counterAxisSpacing), grid gaps (gridRowGap/gridColumnGap), grid counts (gridRowCount/gridColumnCount), gridAutoTracks (NONE|ROWS), track sizes (gridRowSizes/gridColumnSizes: FIXED px, FLEX fr, or HUG), padding, alignment, sizing modes, wrap. Returns { nodeId, nodeName, applied }. GRID uses gridRowGap/gridColumnGap (not itemSpacing), defaults gridAutoTracks to NONE when gridRowCount/gridRowSizes are given, and FLEX tracks need FIXED container sizing (not HUG). Not supported on SECTION nodes or in FigJam.",
     setAutoLayoutInput.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(toolInputSchemas.set_auto_layout, args);
@@ -905,11 +906,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "create_svg",
-    "Insert raw SVG markup or a workspace-local SVG file as editable Figma vector layers using figma.createNodeFromSvg. You can set its parent, position, size, and semantic name. When multiple files are connected, specify fileKey.",
+    "Insert SVG as editable Figma vector layers using figma.createNodeFromSvg. source accepts raw <svg> markup, a workspace-local .svg path, an Iconify icon name like 'lucide:home' (from api.iconify.design), or an http(s) URL to an SVG. Remote SVGs are fetched on the MCP server with public-IP filtering, max 2 redirects, 15s timeout and 2 MiB size limit, and keep their own colors (often currentColor -> black or inherited fill; bind/set fills afterwards to recolor). You can set parent, position, size, and name. Specify fileKey when multiple files are connected.",
     createSvgInput.shape,
     async ({ source, fileKey, ...params }): Promise<ToolResult> => {
       try {
-        const svgText = await loadSvgSource(source, process.cwd());
+        const svgText = await resolveSvgSource(source, process.cwd(), {
+          maxBytes: MAX_SVG_BYTES,
+          readLocalFile: (path, root) => readWorkspaceFile(path, root, MAX_SVG_BYTES, "SVG source"),
+          fetchRemoteSvg: fetchRemoteSvgBytes,
+        });
         return await renderResponse(() =>
           node.sendWithParams("create_svg", undefined, { ...params, svgText }, fileKey)
         );
@@ -1404,39 +1409,6 @@ function resolveAndValidateOutputPath(outputPath: string, workspaceRoot: string)
   return resolvedPath;
 }
 
-const SVG_PROLOG_TOKENS: ReadonlyArray<readonly [open: string, close: string]> = [
-  ["<?xml", "?>"],
-  ["<!--", "-->"],
-  ["<!DOCTYPE", ">"],
-];
-
-function stripLeadingBomAndWhitespace(source: string): string {
-  return source.replace(/^\uFEFF/, "").trimStart();
-}
-
-/** File paths never start with `<`, so anything that does is treated as inline markup. */
-function isInlineMarkup(source: string): boolean {
-  return stripLeadingBomAndWhitespace(source).startsWith("<");
-}
-
-/**
- * Checks whether text has an `<svg>` root after the XML prolog vector editors
- * emit: an optional BOM, XML declaration, comments, and DOCTYPE. This is a
- * cheap pre-check for a clear error; Figma performs the full parse.
- */
-function hasSvgRoot(source: string): boolean {
-  let rest = stripLeadingBomAndWhitespace(source);
-  for (;;) {
-    const token = SVG_PROLOG_TOKENS.find(([open]) => rest.startsWith(open));
-    if (!token) break;
-    const [open, close] = token;
-    const end = rest.indexOf(close, open.length);
-    if (end === -1) return false;
-    rest = rest.slice(end + close.length).trimStart();
-  }
-  return /^<svg[\s/>]/.test(rest);
-}
-
 /** Returns true when candidate is the root itself or a descendant of it. */
 function isPathInside(candidate: string, root: string): boolean {
   const relativePath = path.relative(root, candidate);
@@ -1524,26 +1496,6 @@ async function readWorkspaceFile(
   } finally {
     await file.close();
   }
-}
-
-/**
- * Resolves inline SVG markup or reads a workspace-contained SVG file and
- * validates its size and document root before forwarding it to Figma.
- */
-async function loadSvgSource(source: string, workspaceRoot: string): Promise<string> {
-  const svgText = isInlineMarkup(source)
-    ? source
-    : (await readWorkspaceFile(source, workspaceRoot, MAX_SVG_BYTES, "SVG source")).toString(
-        "utf8"
-      );
-
-  if (Buffer.byteLength(svgText, "utf8") > MAX_SVG_BYTES) {
-    throw new Error("SVG source exceeds the " + MAX_SVG_BYTES + " byte bridge limit");
-  }
-  if (!hasSvgRoot(svgText)) {
-    throw new Error("SVG source must begin with an <svg> element");
-  }
-  return svgText;
 }
 
 /**
@@ -1658,7 +1610,15 @@ async function fetchImageBytes(source: string): Promise<Buffer> {
  * @param signal - Aborts the in-flight request and body read.
  * @returns Raw image bytes.
  */
-async function downloadImage(source: URL, signal: AbortSignal): Promise<Buffer> {
+async function downloadImage(
+  source: URL,
+  signal: AbortSignal,
+  options?: { maxBytes?: number; maxRedirects?: number; label?: string }
+): Promise<Buffer> {
+  const maxBytes = options?.maxBytes ?? MAX_IMAGE_BYTES;
+  const maxRedirects = options?.maxRedirects ?? MAX_IMAGE_REDIRECTS;
+  const label = options?.label ?? "Image";
+  const lowerLabel = label.toLowerCase();
   let url = source;
   let redirects = 0;
 
@@ -1669,40 +1629,59 @@ async function downloadImage(source: URL, signal: AbortSignal): Promise<Buffer> 
       if (status >= 300 && status < 400) {
         const location = resp.headers.location;
         if (!location) {
-          throw new Error(`Image redirect missing Location header: ${status}`);
+          throw new Error(`${label} redirect missing Location header: ${status}`);
         }
         redirects += 1;
-        if (redirects > MAX_IMAGE_REDIRECTS) {
-          throw new Error(`Image fetch exceeded ${MAX_IMAGE_REDIRECTS} redirects`);
+        if (redirects > maxRedirects) {
+          throw new Error(`${label} fetch exceeded ${maxRedirects} redirects`);
         }
         url = new URL(location, url);
         continue;
       }
 
       if (status < 200 || status >= 300) {
-        throw new Error(`Failed to fetch image: ${status} ${resp.statusMessage ?? ""}`);
+        throw new Error(`Failed to fetch ${lowerLabel}: ${status} ${resp.statusMessage ?? ""}`);
       }
 
       const encoding = resp.headers["content-encoding"];
       if (encoding && encoding !== "identity") {
-        throw new Error(`Unsupported image Content-Encoding: ${encoding}`);
+        throw new Error(`Unsupported ${lowerLabel} Content-Encoding: ${encoding}`);
       }
 
       const contentLength = resp.headers["content-length"];
       if (contentLength !== undefined) {
         const size = Number(contentLength);
         if (!Number.isFinite(size) || size < 0) {
-          throw new Error("Invalid image Content-Length header");
+          throw new Error(`Invalid ${lowerLabel} Content-Length header`);
         }
-        if (size > MAX_IMAGE_BYTES) {
-          throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
+        if (size > maxBytes) {
+          throw new Error(`${label} exceeds ${maxBytes} bytes`);
         }
       }
 
-      return await readBoundedResponse(resp, MAX_IMAGE_BYTES);
+      return await readBoundedResponse(resp, maxBytes, label);
     } finally {
       resp.destroy();
     }
+  }
+}
+
+/** Fetches a remote SVG on the MCP server with SSRF, redirect, timeout and size guards. */
+async function fetchRemoteSvgBytes(source: string): Promise<Buffer> {
+  const signal = AbortSignal.timeout(SVG_FETCH_TIMEOUT_MS);
+  try {
+    return await downloadImage(new URL(source), signal, {
+      maxBytes: MAX_SVG_BYTES,
+      maxRedirects: MAX_SVG_REDIRECTS,
+      label: "SVG",
+    });
+  } catch (err) {
+    if (signal.aborted) {
+      throw new Error(`Timed out fetching SVG after ${SVG_FETCH_TIMEOUT_MS}ms`, {
+        cause: err,
+      });
+    }
+    throw err;
   }
 }
 
@@ -1740,14 +1719,18 @@ async function requestPublicImage(url: URL, signal: AbortSignal): Promise<Incomi
  * @param maxBytes - Maximum number of bytes to accept.
  * @returns Concatenated response bytes.
  */
-async function readBoundedResponse(resp: IncomingMessage, maxBytes: number): Promise<Buffer> {
+async function readBoundedResponse(
+  resp: IncomingMessage,
+  maxBytes: number,
+  label = "Image"
+): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of resp) {
     const bytes = Buffer.from(chunk);
     total += bytes.length;
     if (total > maxBytes) {
-      throw new Error(`Image exceeds ${maxBytes} bytes`);
+      throw new Error(`${label} exceeds ${maxBytes} bytes`);
     }
     chunks.push(bytes);
   }

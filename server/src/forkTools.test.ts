@@ -79,3 +79,109 @@ test.each([
     request: { params: { scale } },
   });
 });
+
+async function callTool(
+  name: string,
+  cwd: string,
+  args: Record<string, unknown>
+): Promise<{
+  sent: Record<string, unknown> | undefined;
+  result: { isError?: boolean; content: unknown };
+}> {
+  const before = process.cwd();
+  process.chdir(cwd);
+  try {
+    const node = new Node(1, "::1");
+    let sent: Record<string, unknown> | undefined;
+    node.sendWithParams = async (_type, _ids, params) => {
+      sent = params as Record<string, unknown>;
+      return { type: name, requestId: "1", data: {} };
+    };
+    const server = new McpServer({ name: "test", version: "0" });
+    registerTools(server, node, 1);
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const result = (await client.callTool({ name, arguments: args })) as unknown as {
+      isError?: boolean;
+      content: unknown;
+    };
+    await client.close();
+    return { sent, result };
+  } finally {
+    process.chdir(before);
+  }
+}
+
+test("set_auto_layout GRID params pass schema and reach sendWithParams", async () => {
+  const gridParams = {
+    layoutMode: "GRID" as const,
+    gridColumnCount: 2,
+    gridRowCount: 2,
+    gridColumnGap: 16,
+    gridRowGap: 8,
+    gridColumnSizes: [
+      { type: "FIXED" as const, value: 200 },
+      { type: "FLEX" as const, value: 1 },
+    ],
+    gridRowSizes: [{ type: "HUG" as const }, { type: "FLEX" as const, value: 2 }],
+  };
+  expect(validateRpc("set_auto_layout", ["1:2"], gridParams)).toEqual({
+    error: null,
+    request: { tool: "set_auto_layout", nodeIds: ["1:2"], params: gridParams },
+  });
+
+  const { sent, result } = await callTool("set_auto_layout", process.cwd(), {
+    nodeId: "1:2",
+    ...gridParams,
+  });
+  expect(result.isError).not.toBe(true);
+  expect(sent).toMatchObject(gridParams);
+});
+
+test("set_auto_layout rejects invalid grid track sizes, mismatches and auto-track conflicts", () => {
+  for (const params of [
+    { layoutMode: "GRID", gridColumnSizes: [{ type: "FIXED", value: 0 }] },
+    { layoutMode: "GRID", gridColumnSizes: [{ type: "FLEX", value: -1 }] },
+    { layoutMode: "GRID", gridColumnSizes: [{ type: "PERCENT", value: 10 }] },
+    { layoutMode: "GRID", gridRowCount: 0 },
+    { layoutMode: "GRID", gridRowCount: 2, gridRowSizes: [{ type: "HUG" }] },
+    {
+      layoutMode: "GRID",
+      gridAutoTracks: "ROWS",
+      gridRowCount: 2,
+    },
+  ]) {
+    expect(validateRpc("set_auto_layout", ["1:2"], params).error).not.toBeNull();
+  }
+  expect(validateRpc("set_auto_layout", ["1:2"], { nodeId: "1:2" }).error).not.toBeNull();
+  expect(validateRpc("set_auto_layout", ["1:2"], { gridColumnGap: 12 }).error).toBeNull();
+});
+
+test("create_svg forwards inline and workspace SVG markup and rejects traversal", async () => {
+  const outside = mkdtempSync(path.join(tmpdir(), "svg-src-out-"));
+  const project = mkdtempSync(path.join(outside, "project-"));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>';
+  try {
+    writeFileSync(path.join(project, "icon.svg"), svg);
+    writeFileSync(path.join(outside, "outside.svg"), svg);
+
+    const inline = await callTool("create_svg", project, { source: svg, name: "Inline" });
+    expect(inline.result.isError).not.toBe(true);
+    expect(inline.sent).toMatchObject({ svgText: svg, name: "Inline" });
+
+    const local = await callTool("create_svg", project, { source: "icon.svg" });
+    expect(local.result.isError).not.toBe(true);
+    expect(local.sent).toMatchObject({ svgText: svg });
+
+    const traversal = await callTool("create_svg", project, { source: "../outside.svg" });
+    expect(traversal.result.isError).toBe(true);
+    expect(traversal.sent).toBeUndefined();
+
+    const badIcon = await callTool("create_svg", project, { source: "notanicon:" });
+    expect(badIcon.result.isError).toBe(true);
+    expect(badIcon.sent).toBeUndefined();
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});

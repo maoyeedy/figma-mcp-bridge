@@ -6,17 +6,19 @@ In short: upstream is an MCP server you install, plus a Figma plugin you import 
 
 ## What you notice
 
-| Change                                                                                                    | Where                                                                                   |
-| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `figma-mcp-bridge setup`, `open`, `export`, `call`; without a command it is still the MCP server          | `server/src/desktop/cli.ts`, hook in `server/src/index.ts`                              |
-| `open_figma` tool: the agent starts Figma and the plugin itself (Windows)                                 | `server/src/desktop/tool.ts`, `open.ts`, `cdp.ts`, `figma.ts`                           |
-| The npm package carries the plugin and keeps the imported copy up to date                                 | `server/src/desktop/plugin.ts`, `server/scripts/bundle-plugin.ts`                       |
-| Export of a file or some pages to a zip an agent reads offline                                            | `server/src/desktop/exportLibrary.ts`                                                   |
-| `FIGMA_BRIDGE_TOOLS=core`: 10 tools instead of 85, about a tenth of the tokens                            | `server/src/toolset.ts`, hook in `index.ts`                                             |
-| `run_script` takes `codePath`, `args`, `page`, `transaction`; errors name the script line                 | `plugin/src/main/runScriptSupport.ts`, hooks in `runScript.ts`, `schema.ts`, `tools.ts` |
-| Large `get_screenshot` results go to files in `.shots/` instead of the agent's context                    | `server/src/spillScreenshots.ts`, hook in `tools.ts`                                    |
-| `set_solid_fill` and `set_gradient_fill` report the variables and styles they removed (`droppedBindings`) | `plugin/src/main/appearance/fills.ts`                                                   |
-| The plugin no longer misses its first status message, which left it disconnected                          | `plugin/src/ui/App.tsx`                                                                 |
+| Change                                                                                                    | Where                                                                                          |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `figma-mcp-bridge setup`, `open`, `export`, `call`; without a command it is still the MCP server          | `server/src/desktop/cli.ts`, hook in `server/src/index.ts`                                     |
+| `open_figma` tool: the agent starts Figma and the plugin itself (Windows)                                 | `server/src/desktop/tool.ts`, `open.ts`, `cdp.ts`, `figma.ts`                                  |
+| The npm package carries the plugin and keeps the imported copy up to date                                 | `server/src/desktop/plugin.ts`, `server/scripts/bundle-plugin.ts`                              |
+| Export of a file or some pages to a zip an agent reads offline                                            | `server/src/desktop/exportLibrary.ts`                                                          |
+| `FIGMA_BRIDGE_TOOLS=core`: 10 tools instead of 85, about a tenth of the tokens                            | `server/src/toolset.ts`, hook in `index.ts`                                                    |
+| `run_script` takes `codePath`, `args`, `page`, `transaction`; errors name the script line                 | `plugin/src/main/runScriptSupport.ts`, hooks in `runScript.ts`, `schema.ts`, `tools.ts`        |
+| Large `get_screenshot` results go to files in `.shots/` instead of the agent's context                    | `server/src/spillScreenshots.ts`, hook in `tools.ts`                                           |
+| `create_svg` also takes Iconify names (`lucide:home`) and http(s) URLs (SSRF-safe fetch on server)        | `server/src/svgSource.ts`, hooks in `tools.ts` and `schema.ts`                                 |
+| `set_auto_layout` supports `layoutMode='GRID'` (counts, gaps, track sizes, auto tracks)                   | hooks in `server/src/schema.ts`, `server/src/tools.ts`, `plugin/src/main/layout/autoLayout.ts` |
+| `set_solid_fill` and `set_gradient_fill` report the variables and styles they removed (`droppedBindings`) | `plugin/src/main/appearance/fills.ts`                                                          |
+| The plugin no longer misses its first status message, which left it disconnected                          | `plugin/src/ui/App.tsx`                                                                        |
 
 ## Defaults that differ
 
@@ -38,19 +40,22 @@ In short: upstream is an MCP server you install, plus a Figma plugin you import 
 
 Each is one or a few lines in an upstream file. The build stays green without most of them.
 
-| File                                  | Hook                                                                   | Lost, it means                                                  |
-| ------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `server/src/index.ts`                 | `process.argv.length > 2` -> `runCli`                                  | every command silently starts a server                          |
-| `server/src/index.ts`                 | `registerSelected`, `registerDesktopTools`                             | no `open_figma`, no core set                                    |
-| `server/src/index.ts`                 | `REMOTE_HOSTS` check                                                   | one variable opens the bridge to the network                    |
-| `server/src/bridge.ts`                | "No plugin connected" text                                             | agents ask the user instead of starting Figma                   |
-| `server/src/tools.ts`                 | `run_script` handler and description, `spillLargeScreenshots`, scale 1 | `codePath` and `args` fail, export breaks; images flood context |
-| `server/src/schema.ts`                | `run_script` fields, `get_screenshot` scale in `rpcToArgs`             | the same                                                        |
-| `plugin/src/main/runScript.ts`        | `openPage`, `beginTransaction`, `formatScriptError`, `args`            | the same                                                        |
-| `plugin/src/main/appearance/fills.ts` | `describeDroppedPaintRefs`                                             | bindings vanish without a word                                  |
-| `plugin/src/ui/App.tsx`               | `ui-ready` on mount                                                    | the plugin sometimes never connects                             |
-| `server/package.json`                 | `name`, `version`, links, `scripts` (`just sync` keeps them)           | publishes under a foreign name, or without the plugin           |
-| `server/tsconfig.build.json`          | `exclude` of tests                                                     | the build fails on `bun:test`                                   |
+| File                                   | Hook                                                                                           | Lost, it means                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `server/src/index.ts`                  | `process.argv.length > 2` -> `runCli`                                                          | every command silently starts a server                            |
+| `server/src/index.ts`                  | `registerSelected`, `registerDesktopTools`                                                     | no `open_figma`, no core set                                      |
+| `server/src/index.ts`                  | `REMOTE_HOSTS` check                                                                           | one variable opens the bridge to the network                      |
+| `server/src/bridge.ts`                 | "No plugin connected" text                                                                     | agents ask the user instead of starting Figma                     |
+| `server/src/tools.ts`                  | `run_script` handler and description, `spillLargeScreenshots`, scale 1                         | `codePath` and `args` fail, export breaks; images flood context   |
+| `server/src/schema.ts`                 | `run_script` fields, `get_screenshot` scale in `rpcToArgs`                                     | the same                                                          |
+| `plugin/src/main/runScript.ts`         | `openPage`, `beginTransaction`, `formatScriptError`, `args`                                    | the same                                                          |
+| `plugin/src/main/appearance/fills.ts`  | `describeDroppedPaintRefs`                                                                     | bindings vanish without a word                                    |
+| `plugin/src/ui/App.tsx`                | `ui-ready` on mount                                                                            | the plugin sometimes never connects                               |
+| `server/package.json`                  | `name`, `version`, links, `scripts` (`just sync` keeps them)                                   | publishes under a foreign name, or without the plugin             |
+| `server/tsconfig.build.json`           | `exclude` of tests                                                                             | the build fails on `bun:test`                                     |
+| `server/src/schema.ts`                 | GRID enum/fields in `setAutoLayoutInput` and its grid refines                                  | GRID calls fail validation or `rowCount` throws under auto-tracks |
+| `server/src/tools.ts`                  | `set_auto_layout` GRID description, `resolveSvgSource` + `fetchRemoteSvgBytes` in `create_svg` | GRID is undocumented; Iconify/URL SVGs are read as file paths     |
+| `plugin/src/main/layout/autoLayout.ts` | GRID gap/count/autoTracks/track-size handling (`isGridTarget`)                                 | grid gaps ignored; `itemSpacing` written instead                  |
 
 Tests notice a lost `codePath`, `args`, `page`, `transaction`, screenshot scale or test exclude. Check the others by hand.
 
