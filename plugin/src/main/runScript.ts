@@ -1,6 +1,14 @@
 import type { OperationInput } from "./registry";
 import { beginTransaction, formatScriptError, openPage } from "./runScriptSupport";
 
+const safeTraceStringify = (value: unknown): string => {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+};
+
 export const runScript = async ({ params }: OperationInput<"run_script">) => {
   const { code } = params;
   if (code === undefined || code.trim() === "") {
@@ -12,10 +20,24 @@ export const runScript = async ({ params }: OperationInput<"run_script">) => {
   }
   if (params.page !== undefined) await openPage(params.page);
   const rollBack = params.transaction === true ? beginTransaction() : undefined;
+  const startedAt = Date.now();
+  const trace = (message: unknown): void => {
+    if (params.trace !== true) return;
+    const line = typeof message === "string" ? message : safeTraceStringify(message);
+    figma.ui.postMessage({
+      type: "run-script-trace",
+      message: line,
+      elapsedMs: Date.now() - startedAt,
+    });
+  };
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   let result: unknown;
   try {
-    result = await new AsyncFunction("figma", "args", code)(figma, params.args ?? {});
+    result = await new AsyncFunction("figma", "args", "trace", code)(
+      figma,
+      params.args ?? {},
+      trace
+    );
   } catch (error) {
     throw new Error([formatScriptError(error), await rollBack?.()].filter(Boolean).join("\n"), {
       cause: error,

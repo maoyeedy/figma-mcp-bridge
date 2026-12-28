@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { unknownParamWarnings } from "../schema.js";
 
 /** Client for the loopback endpoints of the bridge leader (see leader.ts). */
 
@@ -12,10 +13,11 @@ export interface CallRequest {
   params?: Record<string, unknown>;
   nodeIds?: string[];
   fileKey?: string;
+  strict?: boolean;
 }
 
 export const CALL_USAGE =
-  "usage: figma-mcp-bridge call <tool> [params json] [-n <nodeId>,<nodeId>] [-f <fileKey>]";
+  "usage: figma-mcp-bridge call <tool> [params json] [-n <nodeId>,<nodeId>] [-f <fileKey>] [--strict]";
 
 const base = `http://127.0.0.1:${process.env.FIGMA_BRIDGE_PORT ?? 1994}`;
 
@@ -60,9 +62,9 @@ export async function call<T>(request: CallRequest, timeoutMs = 200_000): Promis
     throw new Error(`bridge request failed (${request.tool}): ${detail}`);
   });
   const text = await res.text();
-  let body: { data: T; error?: string };
+  let body: { data: T; error?: string; warnings?: string[] };
   try {
-    body = JSON.parse(text) as { data: T; error?: string };
+    body = JSON.parse(text) as { data: T; error?: string; warnings?: string[] };
   } catch {
     throw new Error(
       `bridge server returned a non-JSON response for ${request.tool} (HTTP ${res.status}): ${text.slice(0, 200)}`
@@ -70,6 +72,7 @@ export async function call<T>(request: CallRequest, timeoutMs = 200_000): Promis
   }
   if (body.error) throw new Error(body.error);
   if (!res.ok) throw new Error(`bridge server returned HTTP ${res.status} for ${request.tool}`);
+  for (const warning of body.warnings ?? []) console.error("warning: " + warning);
   return body.data;
 }
 
@@ -95,6 +98,8 @@ export function parseCall(
     if (!value) throw new Error(`${flag} needs a value\n${CALL_USAGE}`);
     return value;
   };
+  const strictFlag = rest.indexOf("--strict");
+  const strict = strictFlag >= 0 ? (rest.splice(strictFlag, 1), true) : false;
   const nodeIds = option("-n")?.split(",");
   const fileKey = option("-f");
   const [tool, json = "{}", ...extra] = rest;
@@ -105,9 +110,21 @@ export function parseCall(
   } catch {
     throw new Error(`params must be valid JSON\n${CALL_USAGE}`);
   }
+  if (params === null || typeof params !== "object" || Array.isArray(params)) {
+    throw new Error(`params must be a JSON object\n${CALL_USAGE}`);
+  }
   if (typeof params.codePath === "string") {
     const { codePath, ...others } = params;
     params = { ...others, code: readFile(codePath) };
   }
-  return { tool, params, ...(nodeIds && { nodeIds }), ...(fileKey && { fileKey }) };
+  const warnings = unknownParamWarnings(tool, params);
+  if (strict && warnings.length > 0) throw new Error(warnings.join("\n"));
+  for (const warning of warnings) console.error("warning: " + warning);
+  return {
+    tool,
+    params,
+    ...(nodeIds && { nodeIds }),
+    ...(fileKey && { fileKey }),
+    ...(strict && { strict: true }),
+  };
 }

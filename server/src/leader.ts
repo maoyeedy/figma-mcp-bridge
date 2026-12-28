@@ -2,8 +2,9 @@ import http from "node:http";
 import { BlockList } from "node:net";
 import type { Duplex } from "node:stream";
 import { Bridge } from "./bridge.js";
-import { validateRpc } from "./schema.js";
-import { executeSaveScreenshots, isRunScriptEnabled, resolveCreateSvgText } from "./tools.js";
+import { unknownParamWarnings, validateRpc } from "./schema.js";
+import { executeSaveScreenshots, isRunScriptEnabled } from "./tools.js";
+import { resolveRpcPayload } from "./rpcPayload.js";
 import type { ScreenshotSender } from "./tools.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
@@ -128,20 +129,14 @@ export class Leader {
           return;
         }
 
-        // Bridge: accept `source` (Iconify name, URL, workspace file or inline SVG) on /rpc too;
-        // the plugin receives only resolved `svgText`.
-        if (
-          rpcReq.tool === "create_svg" &&
-          rpcReq.params !== undefined &&
-          typeof rpcReq.params.source === "string"
-        ) {
-          const { source, svgText: _ignored, ...rest } = rpcReq.params;
-          const svgText = await resolveCreateSvgText(source, process.cwd()).catch(
-            (err: unknown) => {
-              throw new Error(err instanceof Error ? err.message : String(err));
-            }
-          );
-          rpcReq = { ...rpcReq, params: { ...rest, svgText } };
+        // Server-side file/source fields resolve on /rpc exactly as they do on MCP,
+        // so `figma-mcp-bridge call` accepts the same params as MCP tools.
+        rpcReq = await resolveRpcPayload(rpcReq);
+
+        const paramWarnings = unknownParamWarnings(rpcReq.tool, rpcReq.params);
+        if (rpcReq.strict === true && paramWarnings.length > 0) {
+          this.sendJSON(res, 400, { error: paramWarnings.join("\n") });
+          return;
         }
 
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);
@@ -166,7 +161,10 @@ export class Leader {
               this.bridge.sendWithParams(requestType, nodeIds, sendParams, fileKey),
           };
           const result = await executeSaveScreenshots(sender, items, format, scale, clip);
-          this.sendJSON(res, 200, { data: result });
+          this.sendJSON(res, 200, {
+            data: result,
+            ...(paramWarnings.length ? { warnings: paramWarnings } : {}),
+          });
           return;
         }
 
@@ -177,7 +175,13 @@ export class Leader {
           fileKey
         );
 
-        this.sendJSON(res, 200, resp.error ? { error: resp.error } : { data: resp.data });
+        this.sendJSON(
+          res,
+          200,
+          resp.error
+            ? { error: resp.error }
+            : { data: resp.data, ...(paramWarnings.length ? { warnings: paramWarnings } : {}) }
+        );
       } catch (err) {
         this.sendJSON(res, 200, {
           error: err instanceof Error ? err.message : String(err),

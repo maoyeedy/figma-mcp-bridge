@@ -32,4 +32,5 @@ export type PluginMessage =
   | { type: "plugin-status"; payload: PluginStatus }
   | { type: "ui-collapse-state"; payload: { collapsed: boolean } }
   | { type: "jump-result"; error?: string }
+  | { type: "run-script-trace"; message: string; elapsedMs: number }
   | PluginResponse;

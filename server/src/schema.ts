@@ -2182,6 +2182,12 @@ export const toolInputSchemas = {
       .boolean()
       .optional()
       .describe("Must be true when the code calls .remove(); otherwise the script is rejected"),
+    trace: z
+      .boolean()
+      .optional()
+      .describe(
+        "Inject a trace(message) function into the script that streams non-blocking progress messages to the bridge server stderr with elapsed ms"
+      ),
     fileKey: fileKeyField,
   }),
 
@@ -2673,4 +2679,74 @@ export function validateRpc(
     error: null,
     request: { tool, nodeIds: validatedNodeIds, params: rest } as ValidatedRpc,
   };
+}
+
+/** Top-level parameter keys accepted on the MCP input for `tool`, or undefined for unknown tools. */
+export function toolParamKeys(tool: string): Set<string> | undefined {
+  if (!Object.prototype.hasOwnProperty.call(toolInputSchemas, tool)) return undefined;
+  const schema = toolInputSchemas[tool as ToolName];
+  return new Set(schema instanceof z.ZodObject ? Object.keys(schema.shape) : []);
+}
+
+function levenshtein(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const above = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diagonal = above;
+    }
+  }
+  return prev[b.length];
+}
+
+/**
+ * Non-breaking warnings for parameter keys Zod silently strips. Also checks `rpcInputSchemas`
+ * (which accept wire fields like `svgText`) so `create_svg` `svgText` over `/rpc` is not flagged.
+ */
+export function unknownParamWarnings(tool: string, params?: Record<string, unknown>): string[] {
+  if (!params || typeof params !== "object") return [];
+  const keys = toolParamKeys(tool);
+  if (!keys) return [];
+  if (isRpcToolName(tool)) {
+    const rpcSchema = rpcInputSchemas[tool];
+    if (rpcSchema instanceof z.ZodObject) {
+      for (const key of Object.keys(rpcSchema.shape)) keys.add(key);
+    }
+  }
+  const warnings: string[] = [];
+  for (const key of Object.keys(params)) {
+    if (keys.has(key)) continue;
+    // Conceptual aliases a plain edit-distance cannot bridge (e.g. switchTo -> setAsCurrent).
+    const aliasHints: Record<string, string[]> = {
+      switchto: ["setAsCurrent"],
+      currentpage: ["setAsCurrent"],
+      switchpage: ["setAsCurrent"],
+      pagekey: ["page"],
+    };
+    const hinted = (aliasHints[key.toLowerCase()] ?? []).filter((k) => keys.has(k));
+    const close = [...new Set([...hinted, ...keys])]
+      .map((candidate) => ({
+        candidate,
+        distance: hinted.includes(candidate)
+          ? 0
+          : levenshtein(key.toLowerCase(), candidate.toLowerCase()),
+      }))
+      .filter(({ candidate, distance }) => {
+        const max = Math.max(key.length, candidate.length);
+        return (
+          distance <= Math.max(2, Math.floor(max * 0.34)) ||
+          candidate.toLowerCase().includes(key.toLowerCase())
+        );
+      })
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, 3)
+      .map(({ candidate }) => candidate);
+    const hint =
+      close.length > 0 ? `; did you mean ${close.map((c) => `"${c}"`).join(" or ")}?` : "";
+    warnings.push(`unknown field "${key}" for ${tool}${hint}`);
+  }
+  return warnings;
 }

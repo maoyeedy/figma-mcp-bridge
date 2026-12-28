@@ -12,7 +12,7 @@
     "lint": "bun lint --no-script --max-warnings=0",
     "fmt": "bun fmt --no-script",
     "fmt:check": "bun fmt --no-script --check",
-    "test": "bun test ./server/src ./plugin/src/main",
+    "test": "bun test ./server/src ./plugin/src/main ./tools",
     "check": "bun tools/check.ts"
   }
 }

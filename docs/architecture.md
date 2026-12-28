@@ -26,6 +26,16 @@ Standalone project maintained for **Windows 10/11 + Figma Desktop** (Figma Desig
 - `plugin/src/main/` -- sandbox handlers by domain; `runScriptSupport.ts` adds `openPage`, `transaction` and script-relative stack frames for `run_script`.
 - `skills/figma-bridge/` -- agent skill and `run_script` recipes. `server/scripts/bundle-plugin.ts` copies `skills/` into `server/dist/skills/` so `figma-mcp-bridge recipe` and npm `files: ["dist"]` carry them.
 
+## Live probe tooling (`tools/fprobe.ts`)
+
+`bun tools/fprobe.ts <subcommand>` is the unified live probe CLI (run directly, never through `just` `*args` wrappers); `tools/run-cli.mjs` (`just cli`) runs `server/dist` and supports `--no-build` / `--skip-build` to run `server/dist/index.js` from the checkout without touching the global package. Modules under `tools/fprobe/`:
+
+- `cdp.ts` -- minimal CDP WebSocket client using global `WebSocket` with integer sequence ids.
+- `dom.ts` -- AX tree, DOM snapshot, and visibility-guarded input (`click`/`menu` refuse hidden tabs with a `next:` hint unless `--activate` or `activate --tab` is used).
+- `menu.ts` -- FPL menu path runner: label strip, hover + `ArrowRight` for submenus, and chevron-avoiding leaf click at `x = r.x + min(w/2, 40)` with `buttons: 1` on press and `buttons: 0` on release.
+- `winshot.ts` -- OS window screenshots via PowerShell `PrintWindow` (`PW_RENDERFULLCONTENT`) from a temp `.ps1` script, capturing the title bar even when partially covered, with `CopyFromScreen` fallback.
+- `session.ts` -- session ledger and `session clean` cleanup: dry-run unless `--apply`; soft-trashes only recorded non-`unsaved-` keys via recoverable Trash, closes only recorded tabs (verified gone) and recorded plugins, never touching baseline targets/keys.
+
 ## Figma desktop internals learned from live probing (do not rediscover)
 
 Verified on Figma Desktop `126.13.7` (Electron 45, Chrome 156). Keep these facts current when bumping `justfile` `figma_version`.
@@ -51,7 +61,18 @@ Verified on Figma Desktop `126.13.7` (Electron 45, Chrome 156). Keep these facts
 - Closing Figma's window or `taskkill /IM Figma.exe` (without `/F`) only hides it to the tray and does **not** close the debug port or release `settings.json`. Use `Browser.close` (or `/F` only after document windows are closed).
 - `figma_agent.exe` (font helper) inherits and holds port 9222 after Figma exits; `releaseDebugPort()` kills only helpers whose dead parent owned the port.
 - Never run live Figma probes from parallel agents/worktrees: one Figma desktop app, one debug port, one menu state. Subagents run offline tests only; one agent performs sequential live probes on a dedicated page and restores original page child counts afterward.
-- `figma-mcp-bridge` on PATH is Bun's global package, not the checkout: use `just cli <cmd>` (which builds `server/dist`, runs `tools/install.ts --cli-only` and runs the installed `dist/index.js` directly with Node, propagating exit codes). Never pass args to a just recipe via `{{ args }}` interpolation or multi-line `exit` blocks (quoted JSON splits and exit code 2 collapses to 1); `justfile`'s `cli` recipe forwards `@($args | Select-Object -Skip 1)` on one line under `[positional-arguments]`.
+- `figma-mcp-bridge` on PATH is Bun's global package, not the checkout: use `just cli <cmd>` (`tools/run-cli.mjs`, which rebuilds only when `server/dist` is older than sources -- or never with `--no-build`/`--skip-build` -- runs `tools/install.ts --cli-only` unless `--no-build`/`--skip-build` is set, and runs `dist/index.js` directly with Node, propagating exit codes). Never pass args to a just recipe via `{{ args }}` interpolation or multi-line `exit` blocks (quoted JSON splits and exit code 2 collapses to 1); `justfile`'s `cli` recipe forwards `@($args | Select-Object -Skip 1)` on one line under `[positional-arguments]`.
+
+### Shell tab strip, desktop bridge, drafts and `/rpc` (verified from `app.asar`)
+
+- **`shell.html` CDP target** (`file://.../app.asar/shell.html`) is the tab-strip renderer and exposes `window.__figmaShell` via contextBridge (preload `shell_app_binding_renderer.js`, IPC `shell:*`):
+  - `getOpenTabsByWindow()` -> `{ activeWindow, tabsByWindowId }` with `tabId` and `path`.
+  - `closeTab(tabId, windowIdOrNull, source)`, `showTab(tabId, null, "tab")`, `closeCurrentTab()`.
+  - Caveat: `closeFileTab` checks unsaved changes and can show a native confirm dialog unless forced (shell `closeTab` IPC doesn't pass `shouldForceClose`). Never call `closeWindow()` on the last window -- it quits Figma.
+- **`https://www.figma.com/...` page targets** expose `window.__figmaDesktop`, a MessageChannel-backed bridge with `postMessage`/`promiseMessage`, not an enumerable command list.
+- **Unsaved local drafts** (`?localFileKey=LOCAL_...`, `figma.fileKey === undefined`) have bridge `unsaved-...` keys and CANNOT be soft-trashed via `/api/files_batch` until saved with a real key. Cleanup closes their tabs instead and only trashes real file keys via `DELETE /api/files_batch` with body `{ files: keys.map(key => ({ key })), trashed: true }` (recoverable Trash only, never permanent delete; `fetch` works in background/hidden tabs).
+- **`/rpc` parity and strictness**: `/rpc` resolves server-side file params like MCP: `create_svg` `source` -> `svgText`, `create_image`/`set_image_fill` `source` -> `imageBase64`, `import_html_layers` `source` -> `layers`, and `run_script` `codePath` -> `code` (guarded by cwd containment). Unknown parameter keys produce non-blocking `warnings` on `/rpc` responses and stderr on `figma-mcp-bridge call`; `--strict` (or `strict: true` on `/rpc`) rejects them with close-match hints (e.g. `switchTo` -> `setAsCurrent`).
+- **`run_script` extras**: optional `trace: true` injects `trace(message)` -> UI -> bridge stderr `[run_script trace +Nms] ...`; results carry non-blocking `warnings` from `runScriptLint.ts`; and best-effort `figma.closePlugin()` rescue runs after the 3-minute request timeout.
 
 ### Plugin API truths (also in `docs/plugin-api-traps.md` and `SKILL.md`)
 

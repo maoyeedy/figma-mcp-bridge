@@ -17,8 +17,8 @@ const USAGE = `usage: figma-mcp-bridge [command]
        [--new design|board]         create a new Design file or FigJam board and run the plugin in it
   export [file] [out.zip]           export a design file for offline reading (default: ~/Downloads)
          [--page <name>]            only the pages whose name contains this
-  call <tool> [json] [-n ids] [-f fileKey]
-                                    call one bridge tool on the running server
+  call <tool> [json] [-n ids] [-f fileKey] [--strict]
+                                    call one bridge tool on the running server (--strict rejects unknown params)
   recipe list                       list bundled run_script recipes
   recipe <name> [--args '<json>'] [--page <id|name>] [--transaction] [--allow-remove]
                                     run a bundled run_script recipe

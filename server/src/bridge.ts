@@ -89,6 +89,13 @@ export class Bridge {
       try {
         const resp: BridgeResponse = JSON.parse(data.toString());
         const pending = this.pending.get(resp.requestId);
+        if (!pending && resp.type === "run-script-trace") {
+          const payload = resp.data as { message?: unknown; elapsedMs?: unknown } | undefined;
+          console.error(
+            `[run_script trace +${payload?.elapsedMs ?? "?"}ms] ${String(payload?.message ?? "")}`
+          );
+          return;
+        }
         if (pending) {
           clearTimeout(pending.timeout);
           this.pending.delete(resp.requestId);
@@ -223,7 +230,31 @@ export class Bridge {
 
       const timeout = setTimeout(() => {
         this.pending.delete(requestId);
-        reject(new Error("Request timed out (3 minutes)"));
+        let rescue = "";
+        if (requestType === "run_script") {
+          // Best-effort rescue: a wedged script never yields to the sandbox, but if it is
+          // merely awaiting something slow this lets Figma close the plugin cleanly.
+          try {
+            const rescueId = this.nextId();
+            this.pending.set(rescueId, {
+              resolve: () => undefined,
+              reject: () => undefined,
+              timeout: setTimeout(() => this.pending.delete(rescueId), 5_000),
+              ws: conn,
+            });
+            conn.send(
+              JSON.stringify({
+                type: "run_script",
+                requestId: rescueId,
+                params: { code: "setTimeout(() => figma.closePlugin(), 100); return 'closing';" },
+              })
+            );
+            rescue = "; sent best-effort plugin-close rescue to the sandbox";
+          } catch {
+            rescue = "; plugin-close rescue could not be sent";
+          }
+        }
+        reject(new Error(`Request timed out (3 minutes)${rescue}`));
       }, 180_000);
 
       this.pending.set(requestId, { resolve, reject, timeout, ws: conn });

@@ -137,3 +137,39 @@ test("error positions count from the first line of the script", () => {
     "TypeError: no such thing\nat <anonymous> (script line 3:12)"
   );
 });
+
+test("trace posts messages to figma.ui when params.trace is true", async () => {
+  install();
+  const posted: unknown[] = [];
+  Object.assign((globalThis as Record<string, unknown>).figma as object, {
+    ui: {
+      postMessage: (msg: unknown) => posted.push(msg),
+    },
+  });
+  await runScript({
+    nodeIds: [],
+    params: { code: 'trace("step 1"); trace({ n: 2 }); return "ok";', trace: true } as never,
+  });
+  expect(posted).toEqual([
+    { type: "run-script-trace", message: "step 1", elapsedMs: expect.any(Number) },
+    { type: "run-script-trace", message: '{"n":2}', elapsedMs: expect.any(Number) },
+  ]);
+});
+
+test("trace is defined but a no-op when params.trace is falsy", async () => {
+  install();
+  const posted: unknown[] = [];
+  Object.assign((globalThis as Record<string, unknown>).figma as object, {
+    ui: {
+      postMessage: (msg: unknown) => posted.push(msg),
+    },
+  });
+  const out = await runScript({
+    nodeIds: [],
+    params: {
+      code: 'if (typeof trace !== "function") throw new Error("no trace"); trace("quiet"); return 7;',
+    },
+  });
+  expect(out).toEqual({ result: 7 });
+  expect(posted.filter((m) => (m as { type?: string }).type === "run-script-trace")).toEqual([]);
+});

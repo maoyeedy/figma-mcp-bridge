@@ -17,11 +17,13 @@ export interface RPCRequest {
   nodeIds?: string[];
   params?: Record<string, unknown>;
   fileKey?: string;
+  strict?: boolean;
 }
 
 export interface RPCResponse {
   data?: unknown;
   error?: string;
+  warnings?: string[];
 }
 
 export interface ConnectedFile {

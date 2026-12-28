@@ -10,6 +10,7 @@ import type { z } from "zod";
 import type { Node } from "./node.js";
 import type { PluginParamsMap } from "./schema.js";
 import { spillLargeScreenshots } from "./spillScreenshots.js";
+import { lintRunScript } from "./desktop/runScriptLint.js";
 import { MAX_SVG_REDIRECTS, resolveSvgSource, SVG_FETCH_TIMEOUT_MS } from "./svgSource.js";
 import {
   createFrameInput,
@@ -1142,6 +1143,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         page,
         transaction,
         allowRemove,
+        trace,
         fileKey,
       }): Promise<ToolResult> => {
         return renderResponse(async () => {
@@ -1150,16 +1152,28 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           }
           const body =
             codePath === undefined
-              ? code
+              ? (code ?? "")
               : (
                   await readWorkspaceFile(codePath, process.cwd(), MAX_SVG_BYTES, "codePath")
                 ).toString("utf8");
-          return node.sendWithParams(
+          const lintWarnings = lintRunScript(body, { allowRemove });
+          // Log before running so warnings are visible even when the script throws.
+          for (const w of lintWarnings)
+            console.error("warning: run_script preflight: " + w.message);
+          const resp = await node.sendWithParams(
             "run_script",
             undefined,
-            { code: body, args, page, transaction, allowRemove },
+            { code: body, args, page, transaction, allowRemove, trace },
             fileKey
           );
+          if (lintWarnings.length === 0) return resp;
+          const messages = lintWarnings.map((w) => w.message);
+          if (resp.error) {
+            return { ...resp, error: `${resp.error}\n${messages.join("\n")}` };
+          }
+          const base =
+            resp.data && typeof resp.data === "object" ? resp.data : { result: resp.data };
+          return { ...resp, data: { ...base, warnings: messages } };
         });
       }
     );
@@ -1428,7 +1442,7 @@ function isSameFile(opened: Stats, current: Stats): boolean {
  * @param label - Names the source in errors, e.g. "SVG source".
  * @returns The file's bytes.
  */
-async function readWorkspaceFile(
+export async function readWorkspaceFile(
   source: string,
   workspaceRoot: string,
   maxBytes: number,
@@ -1509,7 +1523,7 @@ const MAX_LAYERS_JSON_BYTES = 16 * 1024 * 1024;
  * @param workspaceRoot - The MCP server working directory.
  * @returns The parsed layer tree (root LayerNode).
  */
-async function loadLayersJson(
+export async function loadLayersJson(
   source: string,
   workspaceRoot: string
 ): Promise<PluginParamsMap["import_html_layers"]["layers"]> {
@@ -1557,7 +1571,10 @@ async function loadLayersJson(
   return root as PluginParamsMap["import_html_layers"]["layers"];
 }
 
-async function loadImageSourceAsBase64(source: string, workspaceRoot: string): Promise<string> {
+export async function loadImageSourceAsBase64(
+  source: string,
+  workspaceRoot: string
+): Promise<string> {
   if (/^https?:\/\//i.test(source)) {
     const bytes = await fetchImageBytes(source);
     if (bytes.length === 0) throw new Error(`Image source is empty: ${source}`);

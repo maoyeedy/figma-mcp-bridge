@@ -55,6 +55,19 @@ export default function App() {
         return;
       }
 
+      if (msg.type === "run-script-trace") {
+        if (socketRef.current?.readyState === WebSocket.OPEN) {
+          socketRef.current.send(
+            JSON.stringify({
+              type: "run-script-trace",
+              requestId: "",
+              data: { message: msg.message, elapsedMs: msg.elapsedMs },
+            })
+          );
+        }
+        return;
+      }
+
       if (!("requestId" in msg)) {
         return;
       }
