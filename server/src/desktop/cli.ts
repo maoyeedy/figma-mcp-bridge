@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { call, parseCall } from "./client.js";
 import { exportLibrary } from "./exportLibrary.js";
 import { openFigma } from "./open.js";
+import { listRecipes, parseRecipeArgs, runRecipe } from "./recipes.js";
 import { setup } from "./setup.js";
 import { buildStatusReport, defaultStatusDeps, formatStatus } from "./status.js";
 
@@ -17,8 +18,11 @@ const USAGE = `usage: figma-mcp-bridge [command]
          [--page <name>]            only the pages whose name contains this
   call <tool> [json] [-n ids] [-f fileKey]
                                     call one bridge tool on the running server
+  recipe list                       list bundled run_script recipes
+  recipe <name> [--args '<json>'] [--page <id|name>] [--transaction] [--allow-remove]
+                                    run a bundled run_script recipe
 
-file is a figma.com link, a file key or part of the title.`;
+file is a figma.com link (design, file or board), a file key or part of the title.`;
 
 /** Progress goes to stderr, so stdout holds only the result. */
 const progress = (line: string): void => console.error(line);
@@ -72,6 +76,15 @@ async function run(command: string, args: string[]): Promise<number> {
     case "call":
       console.log(JSON.stringify(await call(parseCall(args)), null, 1));
       return 0;
+    case "recipe": {
+      const { name, list, options } = parseRecipeArgs(args);
+      if (list) {
+        console.log(JSON.stringify(listRecipes(), null, 1));
+        return 0;
+      }
+      console.log(JSON.stringify(await runRecipe(name, options), null, 1));
+      return 0;
+    }
     case "help":
     case "--help":
     case "-h":

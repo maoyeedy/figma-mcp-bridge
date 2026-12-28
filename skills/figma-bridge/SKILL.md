@@ -16,10 +16,10 @@ Reference recipes live in `recipes/` next to this file; index with args and retu
 2. On **"No plugin connected"** (Windows): do NOT ask the user to click menus. Call the `open_figma`
    MCP tool, or from a shell run `figma-mcp-bridge open` (or `figma-mcp-bridge open "<link or title>"`
    for a specific file). If the plugin looks stuck, use `open_figma` / `figma-mcp-bridge open --restart`.
-   Note `open` handles design files only, not FigJam boards, and needs `run_script` enabled on the
-   leader that owns port 1994 to close/restart the plugin (step 5 of `open`).
+   `open` accepts `figma.com/design` and `figma.com/board` links (boards are best-effort), and needs
+   `run_script` enabled on the leader that owns port 1994 to close/restart the plugin (step 5 of `open`).
 3. Diagnostics and setup:
-   - `figma-mcp-bridge status` (when available in the installed package) reports Figma debug port /
+   - `figma-mcp-bridge status [--json]` (exit `0` ready, `2` needs action) reports Figma debug port /
      `app.asar` patch state, bridge server version on port 1994, `run_script` enabled state and
      connected files.
    - If Figma is not set up for the bridge, run `figma-mcp-bridge setup` to see items and
@@ -261,15 +261,13 @@ to that page's node ids. Never delete or touch pages the user already had.
 
 ### Icons, gaps in tool surface (`figma-use` comparisons)
 
-- This bridge does NOT expose comment-driven workflows (no list/post comment tools), version
-  history tools, or built-in icon-library search tools. Don't hunt for them; use `run_script` +
-  files instead.
-- Icons: use `create_svg` (`source` = inline `<svg>...</svg>` markup OR a workspace-local `.svg` path
-  inside the MCP server cwd; max 2 MiB). To pull an open-source icon (e.g. Iconify `lucide:home`), fetch
-  the SVG on the shell into the server cwd:
-  `curl -sL https://api.iconify.design/lucide/home.svg -o icon-home.svg`
-  then call `create_svg` with `{ "source": "icon-home.svg", "name": "Icon" }` and bind its fill/stroke
-  to a color variable. For an `INSTANCE_SWAP` property, convert that vector into its own component
+- This bridge does NOT expose comment-driven workflows (no list/post comment tools) or version
+  history tools. Don't hunt for them.
+- Icons: use `create_svg` with `source: "lucide:home"` (any Iconify `<prefix>:<name>`; fetched on the
+  server with a 15s timeout and 2 MiB cap, cached briefly), or an `https://` SVG URL, or inline
+  `<svg>...</svg>` markup, or a workspace-local `.svg` path inside the MCP server cwd. Remote SVGs
+  keep their own colors (`currentColor` imports black or parent fill): bind its fill/stroke to a
+  color variable after creating it. For an `INSTANCE_SWAP` property, convert that vector into its own component
   (`create_component_from_node` on the imported frame outside any component) and place instances
   with `create_instance` -- loose vectors are rejected by `INSTANCE_SWAP`.
 - Per-segment text styling: use `recipes/set-text-ranges.js`. Vector boolean ops: use

@@ -57,16 +57,22 @@ Install the server globally with Bun:
 bun add -g figma-mcp-bridge
 ```
 
-Then add the following to your AI tool's MCP configuration (e.g. Cursor, Windsurf, Claude Desktop):
+Then add the following to your AI tool's MCP configuration (e.g. Cursor, Windsurf, Claude Desktop). Setting `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT` lets the agent write scripts for anything no ready-made tool covers; adding `FIGMA_BRIDGE_TOOLS: "core"` trims the tool list from 85 to 10 (~3,000 tokens instead of ~30,000). On Windows, omit `FIGMA_BRIDGE_TOOLS` if you prefer the full tool list out of the box:
 
 ```json
 {
   "figma-bridge": {
     "command": "figma-mcp-bridge",
-    "args": []
+    "args": [],
+    "env": {
+      "FIGMA_BRIDGE_ENABLE_RUN_SCRIPT": "1",
+      "FIGMA_BRIDGE_TOOLS": "core"
+    }
   }
 }
 ```
+
+If several AI tools run the bridge at once, set `FIGMA_BRIDGE_ENABLE_RUN_SCRIPT: "1"` in **every** client config -- the first client started owns port 1994 and enforces its own `run_script` setting for all of them. `FIGMA_BRIDGE_TOOLS` only filters what each client sees, never what `/rpc` or `figma-mcp-bridge call` can run.
 
 The `figma-mcp-bridge` command resolves from Bun's global bin directory, so it keeps working when the checkout moves or is deleted.
 
@@ -96,13 +102,34 @@ If you want to know more about how it works, read the [How it works](#how-it-wor
 After `figma-mcp-bridge setup --apply`, nobody has to start the plugin by hand. Agents call the `open_figma` tool when no plugin is connected; the same works from a shell:
 
 ```bash
+figma-mcp-bridge status [--json]             # read-only health check: patch, port 9222, plugin, server, run_script
 figma-mcp-bridge open                       # start Figma and the plugin; no-op when connected
-figma-mcp-bridge open "<link or title>"     # in a given file
-figma-mcp-bridge open --restart             # the plugin is stuck
+figma-mcp-bridge open "<link or title>"     # in a given file (design, file or board link, or title fragment)
+figma-mcp-bridge open --restart             # restart the plugin (also needed after closeBridge errors)
 figma-mcp-bridge export                     # the open file as a zip an agent can read offline (needs run_script)
 figma-mcp-bridge export --page "Buttons"    # only the pages with that name
 figma-mcp-bridge call list_files            # any bridge tool, while an AI session runs the bridge
+figma-mcp-bridge recipe list                # list bundled run_script recipes (audits, tidy canvas, text ranges, ...)
+figma-mcp-bridge recipe tidy-canvas --args '{"mode":"grid"}'
 ```
+
+`open` needs `run_script` enabled on the bridge server that owns port 1994 in order to close the old plugin before starting the new one; if that flag is missing it fails with an explanation instead of leaving two copies running. `open` accepts `figma.com/design` and `figma.com/board` links (board support is best-effort).
+
+## Agent skill and recipes
+
+The package includes an agent skill at `skills/figma-bridge/SKILL.md` (shipped in npm as `dist/skills/figma-bridge/SKILL.md`) covering the `run_script` + `core` toolset workflow and the Plugin API traps that cost bulk edits hours (instances vs slot content, stale sublayer references, `FILL`/`HUG` rules, paint variable bindings). It points to seven ready-made `run_script` recipes in `recipes/`:
+
+| Recipe            | What it does                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `free-space`      | Collision-free `{ x, y }` on the canvas (never pile new frames at `0,0`)                   |
+| `audit-tokens`    | Hardcoded fills/strokes, default layer names, off-grid spacing, detached instances         |
+| `a11y-contrast`   | WCAG contrast check on text; flags ambiguous backgrounds as unverified instead of guessing |
+| `tidy-canvas`     | Grid/row/column arrange for loose frames on a page; skips locked nodes                     |
+| `find-repeated`   | Clusters structurally repeated subtrees as component candidates                            |
+| `set-text-ranges` | Per-segment font, size, color and line-height styling (loads existing fonts first)         |
+| `boolean-shapes`  | `UNION`, `SUBTRACT`, `INTERSECT`, `EXCLUDE` vector boolean operations                      |
+
+Run any of them from a shell through the running bridge server with `figma-mcp-bridge recipe <name> --args '<json>'` (optionally `--page <name|id>`), or call `run_script` with `code` containing the file's contents. Unlike MCP `codePath` (which is restricted to the MCP server's working directory), the `recipe` command reads the bundled file locally and sends its text to the leader. All recipes are covered by offline tests; `audit-tokens`, `a11y-contrast`, `find-repeated` and `free-space` never write.
 
 Figma has no API to launch a plugin, so the bridge clicks the Plugins menu through Figma's debug port. Setup patches Figma's `app.asar`, which otherwise blocks that port, and adds a separate `Figma (bridge)` shortcut that opens it. The everyday shortcut stays unchanged. While the port is open, any program on this machine can control the Figma session. Figma updates undo the patch; `open` applies it again. Details and repairs: [docs/figma-desktop.md](docs/figma-desktop.md).
 
@@ -190,17 +217,17 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 
 **Works in:** Figma Design and FigJam, except `set_auto_layout`, `set_layout_sizing` and `set_node_constraints`, which are Figma Design only.
 
-| Tool                      | Description                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
+| Tool                      | Description                                                                                                                            |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `set_auto_layout`         | Configure auto-layout direction (flex or GRID), grid counts/gaps/track sizes, padding, gap, alignment, sizing, and wrap (not sections) |
-| `set_layout_sizing`       | Set horizontal/vertical sizing to Fixed, Hug, or Fill (single or batch)                   |
-| `set_node_constraints`    | Set native Figma constraints (horizontal/vertical) for one or multiple compatible nodes   |
-| `fit_to_content`          | Resize a SECTION around its children with optional padding                                |
-| `distribute_horizontally` | Space 3+ nodes with equal horizontal gaps (first/last stay fixed)                         |
-| `distribute_vertically`   | Space 3+ nodes with equal vertical gaps (first/last stay fixed)                           |
-| `align_to_grid`           | Snap node positions to a grid of the given size                                           |
-| `place_below`             | Move a node below another with gap and start/center alignment                             |
-| `place_right_of`          | Move a node to the right of another with gap and start/center alignment                   |
+| `set_layout_sizing`       | Set horizontal/vertical sizing to Fixed, Hug, or Fill (single or batch)                                                                |
+| `set_node_constraints`    | Set native Figma constraints (horizontal/vertical) for one or multiple compatible nodes                                                |
+| `fit_to_content`          | Resize a SECTION around its children with optional padding                                                                             |
+| `distribute_horizontally` | Space 3+ nodes with equal horizontal gaps (first/last stay fixed)                                                                      |
+| `distribute_vertically`   | Space 3+ nodes with equal vertical gaps (first/last stay fixed)                                                                        |
+| `align_to_grid`           | Snap node positions to a grid of the given size                                                                                        |
+| `place_below`             | Move a node below another with gap and start/center alignment                                                                          |
+| `place_right_of`          | Move a node to the right of another with gap and start/center alignment                                                                |
 
 - `set_auto_layout` targets frames; SECTION nodes have no auto-layout in Figma's API and return an explicit error.
 - `set_layout_sizing` accepts `nodeId` or `nodeIds` with `horizontal` and/or `vertical` (`FIXED`, `HUG`, `FILL`). `HUG` needs an auto-layout frame or a text node; `FILL` needs a child of an auto-layout frame that is not absolutely positioned. The response reports previous and applied sizing and the resulting size, with per-node errors for batches.
@@ -308,12 +335,12 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 
 **Works in:** Figma Design and FigJam.
 
-| Tool                 | Description                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------ |
-| `create_image`       | Create an image-backed rectangle from a local path, URL, or data URI                 |
-| `set_image_fill`     | Replace the fills of existing nodes with an image (single or batch)                  |
+| Tool                 | Description                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `create_image`       | Create an image-backed rectangle from a local path, URL, or data URI                                                            |
+| `set_image_fill`     | Replace the fills of existing nodes with an image (single or batch)                                                             |
 | `create_svg`         | Import SVG markup, a workspace-local SVG file, an Iconify icon (`lucide:home`), or an http(s) SVG URL as editable vector layers |
-| `import_html_layers` | Bulk-import an html-figma layer tree (JSON) as frames, text, rectangles, and vectors |
+| `import_html_layers` | Bulk-import an html-figma layer tree (JSON) as frames, text, rectangles, and vectors                                            |
 
 - `create_image` reads local paths relative to the MCP server working directory unless you pass an absolute path.
 - `set_image_fill` takes the same `source` as `create_image`, `nodeId` or `nodeIds`, and `scaleMode` (`FILL` default, `FIT`, `CROP`, `TILE`). The image is uploaded once for the whole batch, and the response includes each node's previous fills and the image hash.
@@ -376,7 +403,7 @@ With the current write surface, an agent can build a basic slide deck in a new e
 
 An agent can also build a small design system natively: variable collections with light and dark modes, tokens bound to spacing, radii, typography and colors, paint, text and effect styles, components with properties, full variant matrices, instances, and prototype flows.
 
-Not supported yet: per-segment text styling, vector boolean operations, and library (team) components, styles, and variables.
+Not built-in tools yet: library (team) components, styles, and variables, comments and version history. Per-segment text styling and vector boolean operations are covered by the bundled recipes `set-text-ranges` and `boolean-shapes` (or `run_script`); icons from Iconify are covered directly by `create_svg` (`source: "lucide:home"`).
 
 ## Local development
 

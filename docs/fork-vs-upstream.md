@@ -6,19 +6,23 @@ In short: upstream is an MCP server you install, plus a Figma plugin you import 
 
 ## What you notice
 
-| Change                                                                                                    | Where                                                                                          |
-| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `figma-mcp-bridge setup`, `open`, `export`, `call`; without a command it is still the MCP server          | `server/src/desktop/cli.ts`, hook in `server/src/index.ts`                                     |
-| `open_figma` tool: the agent starts Figma and the plugin itself (Windows)                                 | `server/src/desktop/tool.ts`, `open.ts`, `cdp.ts`, `figma.ts`                                  |
-| The npm package carries the plugin and keeps the imported copy up to date                                 | `server/src/desktop/plugin.ts`, `server/scripts/bundle-plugin.ts`                              |
-| Export of a file or some pages to a zip an agent reads offline                                            | `server/src/desktop/exportLibrary.ts`                                                          |
-| `FIGMA_BRIDGE_TOOLS=core`: 10 tools instead of 85, about a tenth of the tokens                            | `server/src/toolset.ts`, hook in `index.ts`                                                    |
-| `run_script` takes `codePath`, `args`, `page`, `transaction`; errors name the script line                 | `plugin/src/main/runScriptSupport.ts`, hooks in `runScript.ts`, `schema.ts`, `tools.ts`        |
-| Large `get_screenshot` results go to files in `.shots/` instead of the agent's context                    | `server/src/spillScreenshots.ts`, hook in `tools.ts`                                           |
-| `create_svg` also takes Iconify names (`lucide:home`) and http(s) URLs (SSRF-safe fetch on server)        | `server/src/svgSource.ts`, hooks in `tools.ts` and `schema.ts`                                 |
-| `set_auto_layout` supports `layoutMode='GRID'` (counts, gaps, track sizes, auto tracks)                   | hooks in `server/src/schema.ts`, `server/src/tools.ts`, `plugin/src/main/layout/autoLayout.ts` |
-| `set_solid_fill` and `set_gradient_fill` report the variables and styles they removed (`droppedBindings`) | `plugin/src/main/appearance/fills.ts`                                                          |
-| The plugin no longer misses its first status message, which left it disconnected                          | `plugin/src/ui/App.tsx`                                                                        |
+| Change                                                                                                                               | Where                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `figma-mcp-bridge setup`, `status`, `open`, `export`, `call`, `recipe`; bare invocation runs MCP                                     | `server/src/desktop/cli.ts`, hook in `server/src/index.ts`                                     |
+| `open` and `open_figma` accept `figma.com/board` links; `open` closes only same-file plugins and fails loudly if `run_script` is off | `server/src/desktop/open.ts`                                                                   |
+| `figma-mcp-bridge status [--json]` checks patch, debug port, plugin files, bridge version and `run_script`                           | `server/src/desktop/status.ts`, `runScriptEnabled` in `/ping` (`server/src/leader.ts`)         |
+| Plugin stamp stores a content hash so a same-version rebuild (`just install`) refreshes Figma                                        | `server/src/desktop/plugin.ts`                                                                 |
+| Bundled agent skill and `run_script` recipes (7 offline-tested scripts)                                                              | `skills/figma-bridge/`, `server/src/desktop/recipes.ts`, `server/scripts/bundle-plugin.ts`     |
+| `open_figma` tool: the agent starts Figma and the plugin itself (Windows)                                                            | `server/src/desktop/tool.ts`, `open.ts`, `cdp.ts`, `figma.ts`                                  |
+| The npm package carries the plugin and keeps the imported copy up to date                                                            | `server/src/desktop/plugin.ts`, `server/scripts/bundle-plugin.ts`                              |
+| Export of a file or some pages to a zip an agent reads offline                                                                       | `server/src/desktop/exportLibrary.ts`                                                          |
+| `FIGMA_BRIDGE_TOOLS=core`: 10 tools instead of 85, about a tenth of the tokens                                                       | `server/src/toolset.ts`, hook in `index.ts`                                                    |
+| `run_script` takes `codePath`, `args`, `page`, `transaction`; errors name the script line                                            | `plugin/src/main/runScriptSupport.ts`, hooks in `runScript.ts`, `schema.ts`, `tools.ts`        |
+| Large `get_screenshot` results go to files in `.shots/` instead of the agent's context                                               | `server/src/spillScreenshots.ts`, hook in `tools.ts`                                           |
+| `create_svg` also takes Iconify names (`lucide:home`) and http(s) URLs (SSRF-safe fetch on server)                                   | `server/src/svgSource.ts`, hooks in `tools.ts` and `schema.ts`                                 |
+| `set_auto_layout` supports `layoutMode='GRID'` (counts, gaps, track sizes, auto tracks)                                              | hooks in `server/src/schema.ts`, `server/src/tools.ts`, `plugin/src/main/layout/autoLayout.ts` |
+| `set_solid_fill` and `set_gradient_fill` report the variables and styles they removed (`droppedBindings`)                            | `plugin/src/main/appearance/fills.ts`                                                          |
+| The plugin no longer misses its first status message, which left it disconnected                                                     | `plugin/src/ui/App.tsx`                                                                        |
 
 ## Defaults that differ
 
@@ -54,6 +58,7 @@ Each is one or a few lines in an upstream file. The build stays green without mo
 | `server/package.json`                  | `name`, `version`, links, `scripts` (`just sync` keeps them)                                   | publishes under a foreign name, or without the plugin             |
 | `server/tsconfig.build.json`           | `exclude` of tests                                                                             | the build fails on `bun:test`                                     |
 | `server/src/schema.ts`                 | GRID enum/fields in `setAutoLayoutInput` and its grid refines                                  | GRID calls fail validation or `rowCount` throws under auto-tracks |
+| `server/src/leader.ts`                 | `runScriptEnabled` and `connectedFiles` in `/ping` JSON                                        | `status`/`setup` report `run_script` state as unknown             |
 | `server/src/tools.ts`                  | `set_auto_layout` GRID description, `resolveSvgSource` + `fetchRemoteSvgBytes` in `create_svg` | GRID is undocumented; Iconify/URL SVGs are read as file paths     |
 | `plugin/src/main/layout/autoLayout.ts` | GRID gap/count/autoTracks/track-size handling (`isGridTarget`)                                 | grid gaps ignored; `itemSpacing` written instead                  |
 
@@ -71,7 +76,7 @@ Tests notice a lost `codePath`, `args`, `page`, `transaction`, screenshot scale 
 
 - A failed `transaction` does not undo edits or moves of existing nodes.
 - A failed `transaction` leaves nodes it put into a slot of an older instance.
-- `open` handles design files only, not FigJam boards.
+- `open` accepts `figma.com/board` links and `/board/` tabs, but starting the plugin in a board is unverified in FigJam live sessions (menu path and tab focus).
 - A prerelease such as `0.3.0-beta.1` counts as later than `0.3.0` for the plugin update. Do not publish prereleases.
 - Exported frames have a picture and their text, no layer outline; components have one.
 

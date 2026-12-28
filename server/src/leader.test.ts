@@ -34,10 +34,7 @@ test("/ping reports server version, run_script opt-in and connected file count",
 
   process.env.FIGMA_BRIDGE_ENABLE_RUN_SCRIPT = "1";
   const second = await startLeader();
-  const secondPing = (await (await fetch(`${second.url}/ping`)).json()) as Record<
-    string,
-    unknown
-  >;
+  const secondPing = (await (await fetch(`${second.url}/ping`)).json()) as Record<string, unknown>;
   expect(secondPing.runScriptEnabled).toBe(true);
 });
 
