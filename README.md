@@ -192,7 +192,7 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 
 | Tool                      | Description                                                                               |
 | ------------------------- | ----------------------------------------------------------------------------------------- |
-| `set_auto_layout`         | Configure auto-layout direction, padding, gap, alignment, sizing, and wrap (not sections) |
+| `set_auto_layout`         | Configure auto-layout direction (flex or GRID), grid counts/gaps/track sizes, padding, gap, alignment, sizing, and wrap (not sections) |
 | `set_layout_sizing`       | Set horizontal/vertical sizing to Fixed, Hug, or Fill (single or batch)                   |
 | `set_node_constraints`    | Set native Figma constraints (horizontal/vertical) for one or multiple compatible nodes   |
 | `fit_to_content`          | Resize a SECTION around its children with optional padding                                |
@@ -312,7 +312,7 @@ The plugin runs in Figma Design, Dev Mode and FigJam. Each group starts with a *
 | -------------------- | ------------------------------------------------------------------------------------ |
 | `create_image`       | Create an image-backed rectangle from a local path, URL, or data URI                 |
 | `set_image_fill`     | Replace the fills of existing nodes with an image (single or batch)                  |
-| `create_svg`         | Import raw SVG markup or a workspace-local SVG file as editable vector layers        |
+| `create_svg`         | Import SVG markup, a workspace-local SVG file, an Iconify icon (`lucide:home`), or an http(s) SVG URL as editable vector layers |
 | `import_html_layers` | Bulk-import an html-figma layer tree (JSON) as frames, text, rectangles, and vectors |
 
 - `create_image` reads local paths relative to the MCP server working directory unless you pass an absolute path.
