@@ -1,7 +1,7 @@
 // Puts what the npm package needs from the rest of the repo into server/: the built plugin, the
 // README and the license.
 
-import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -19,4 +19,10 @@ for (const item of ["manifest.json", "dist"]) {
 }
 for (const file of ["README.md", "LICENSE.md"]) {
   copyFileSync(path.join(root, file), path.join(server, file));
+}
+// Fork: ship the agent skill and run_script recipes inside dist so npm's `files: ["dist"]` carries them.
+const skillSource = path.join(root, "skills");
+if (existsSync(skillSource)) {
+  rmSync(path.join(server, "dist/skills"), { recursive: true, force: true });
+  cpSync(skillSource, path.join(server, "dist/skills"), { recursive: true });
 }

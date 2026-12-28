@@ -47,7 +47,14 @@ export class Leader {
       const server = http.createServer((req, res) => {
         if (req.url === "/ping" && req.method === "GET") {
           res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ status: "ok", version: VERSION }));
+          res.end(
+            JSON.stringify({
+              status: "ok",
+              version: VERSION,
+              runScriptEnabled: isRunScriptEnabled(),
+              connectedFiles: this.bridge.listConnectedFiles().length,
+            })
+          );
           return;
         }
 
@@ -171,6 +178,7 @@ export class Leader {
   stop(): void {
     this.bridge.close();
     if (this.server) {
+      this.server.closeAllConnections?.();
       this.server.close();
       this.server = null;
     }

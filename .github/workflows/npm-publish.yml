@@ -33,6 +33,10 @@ jobs:
       - run: bun run check
       # Fail before publishing when the build regenerates a tracked file differently
       - run: git diff --exit-code
+      # The package bin is run by Node in normal MCP configs; verify it without Bun.
+      - run: |
+          node server/dist/index.js --help
+          node server/dist/index.js recipe list
       # No token: npm trusts this workflow through OIDC and adds provenance itself
       - run: npm publish --access public
         working-directory: server

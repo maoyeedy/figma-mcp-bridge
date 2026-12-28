@@ -7,7 +7,7 @@ Source of the npm package `figma-mcp-bridge`: MCP server, command line and Figma
 
 ## Where code goes
 
-- Fork-only, change freely: `server/src/desktop/` (command line, `open_figma`, setup, export), `server/src/toolset.ts`, `server/src/spillScreenshots.ts`, `plugin/src/main/runScriptSupport.ts`, `server/scripts/`, `tools/`, `docs/`.
+- Fork-only, change freely: `server/src/desktop/` (command line, `open_figma`, setup, status, recipes, export), `server/src/toolset.ts`, `server/src/spillScreenshots.ts`, `plugin/src/main/runScriptSupport.ts`, `skills/` (agent skill and `run_script` recipes, copied to `dist/skills` by `bundle-plugin.ts`), `server/scripts/`, `tools/`, `docs/`.
 - Everything else is upstream's: hook in with one or two lines and put the code in a fork-only file, because each upstream line changed here can conflict in every later sync.
 - Request path: `server/src/tools.ts` (MCP) or `leader.ts` (`/rpc`) -> `bridge.ts` -> WebSocket -> `plugin/src/ui/App.tsx` -> `plugin/src/main/dispatch.ts` -> `registry.ts` -> one handler per domain folder.
 - The sandbox in `plugin/src/main/` alone can use the Figma Plugin API; it has no files and no network. The server alone reads and writes files, only inside its working directory.
@@ -30,12 +30,18 @@ First ask whether `run_script` already does it: a new tool costs every client to
 - Toolchain is Bun 1.5 only: `bun check` / `bun lint` / `bun fmt` for gates; `typescript` stays in `server/` only because `tsc -p tsconfig.build.json` emits `dist/` (declarations and sourcemaps) for the npm package. `server/tsconfig.json` and `plugin/tsconfig*.json` are the check configs; `plugin/tsconfig.test.json` adds the test files.
 - Mocks do not show Figma's timing, tabs or menus: after a change to `server/src/desktop/` or `run_script`, run the real command on a file nobody works in.
 - Try writes on an empty page of a throwaway file and remove what you made.
+- Parallel agents (worktrees/subagents): never share one live Figma for probes. Subagents run offline tests only and never `just install`, `open`, `setup` or `figma-mcp-bridge` commands against ports 1994/9222; one agent runs all live Figma probes sequentially after merging.
 
 ## After a change
 
 - Run `just install`: it puts this checkout behind the global `figma-mcp-bridge` command and updates the plugin in Figma. Never use `bun link` or a checkout path in an MCP config, because every session on the machine shares that command.
 - Plugin change: `figma-mcp-bridge open --restart`, then test with `figma-mcp-bridge call`.
 - Server change: ask the user to run `/mcp` and reconnect `figma-bridge`. The oldest running client owns port 1994, so its server version answers `/rpc` until that client restarts; `figma-mcp-bridge setup` prints that version.
+
+## Agent skill and recipes
+
+- `skills/figma-bridge/SKILL.md` teaches agents the `run_script` workflow and traps; `skills/figma-bridge/recipes/*.js` are plain async-function bodies run with `figma` and `args` in scope, without `.remove(` unless `allowRemove: true`.
+- `server/src/desktop/recipes.ts` (`figma-mcp-bridge recipe list`, `figma-mcp-bridge recipe <name> --args '<json>'`) reads a bundled recipe locally and sends `code` to `/rpc`, so callers do not need the file inside `process.cwd()` like MCP `codePath` does. `server/src/recipes.test.ts` runs every recipe offline against fake `figma` trees -- keep tests green when editing recipes.
 
 ## Sync and release
 

@@ -40,3 +40,8 @@ jobs:
       # and runs the server and plugin tests.
       - name: Run check
         run: bun run check
+
+      - name: Smoke-test built CLI under plain Node (engines.node >= 20)
+        run: |
+          node server/dist/index.js --help | grep -q "usage: figma-mcp-bridge"
+          node server/dist/index.js recipe list
