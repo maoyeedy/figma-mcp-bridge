@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -35,20 +36,42 @@ export interface FigmaSettings {
   localFileExtensions?: LocalFile[];
 }
 
-export function pluginCurrent(): boolean {
+function filesMatch(dir: string, source: string): boolean {
   return FILES.every((file) => {
-    const installed = path.join(pluginDir, file);
+    const installed = path.join(dir, file);
     return (
-      existsSync(installed) &&
-      readFileSync(installed).equals(readFileSync(path.join(bundled, file)))
+      existsSync(installed) && readFileSync(installed).equals(readFileSync(path.join(source, file)))
     );
   });
+}
+
+export function pluginCurrent(): boolean {
+  return filesMatch(pluginDir, bundled);
+}
+
+/** Content hash of a plugin's files, in fixed order so a rebuild with the same version changes it. */
+export function bundledPluginHash(source = bundled): string {
+  const hash = createHash("sha256");
+  for (const file of FILES) {
+    hash
+      .update(file)
+      .update("\0")
+      .update(readFileSync(path.join(source, file)))
+      .update("\0");
+  }
+  return hash.digest("hex");
+}
+
+/** Trimmed contents of the installed `version.txt` stamp, or undefined when there is none. */
+export function pluginStamp(dir = pluginDir): string | undefined {
+  const stamp = path.join(dir, STAMP);
+  return existsSync(stamp) ? readFileSync(stamp, "utf8").trim() : undefined;
 }
 
 export function installPlugin(): void {
   mkdirSync(path.join(pluginDir, "dist"), { recursive: true });
   for (const file of FILES) copyFileSync(path.join(bundled, file), path.join(pluginDir, file));
-  writeFileSync(path.join(pluginDir, STAMP), VERSION + "\n");
+  writeFileSync(path.join(pluginDir, STAMP), `${VERSION} ${bundledPluginHash()}\n`);
 }
 
 export function isNewer(candidate: string, installed: string): boolean {
@@ -56,12 +79,23 @@ export function isNewer(candidate: string, installed: string): boolean {
 }
 
 /**
- * Whether this package carries a later plugin than the installed one. Never true for the same or a
- * later version, so a published server cannot undo a plugin installed from a checkout.
+ * Whether this package carries a different or later plugin than the installed one. Never true for a
+ * later installed version, so a published server cannot undo a plugin installed from a checkout.
+ * Same-version stamps carry a content hash; legacy stamps (version only) compare file bytes.
  */
-export function pluginOutdated(dir = pluginDir): boolean {
-  const stamp = path.join(dir, STAMP);
-  return existsSync(stamp) && isNewer(VERSION, readFileSync(stamp, "utf8").trim());
+export function pluginOutdated(dir = pluginDir, source = bundled): boolean {
+  const stamp = pluginStamp(dir);
+  if (!stamp) return false;
+  const [installedVersion = "", stampHash] = stamp.split(/\s+/);
+  if (isNewer(installedVersion, VERSION)) return false;
+  if (isNewer(VERSION, installedVersion)) return true;
+  try {
+    if (stampHash) return stampHash !== bundledPluginHash(source);
+    return !filesMatch(dir, source);
+  } catch {
+    // No bundled plugin in this package: nothing to replace the installed one with.
+    return false;
+  }
 }
 
 /**

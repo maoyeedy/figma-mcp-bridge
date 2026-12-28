@@ -7,13 +7,13 @@ export function registerDesktopTools(server: McpServer): void {
   if (process.platform !== "win32") return;
   server.tool(
     "open_figma",
-    "Start Figma desktop if it is closed, run the bridge plugin and wait until it is connected. Call this on 'No plugin connected' or a stuck plugin instead of asking the user. Does nothing when the plugin is already connected, unless restart is true. Brings the Figma window to the front and can take 30 seconds.",
+    "Start Figma desktop if it is closed, run the bridge plugin in a design file or FigJam board and wait until it is connected. Call this on 'No plugin connected' or a stuck plugin instead of asking the user. Does nothing when the plugin is already connected, unless restart is true or the installed plugin changed. Brings the Figma window to the front and can take 30 seconds.",
     {
       file: z
         .string()
         .optional()
         .describe(
-          "figma.com link (opened when needed), file key or part of the title. Default: the visible design tab."
+          "figma.com design or board link (opened when needed), file key or part of the title. Default: the visible design or board tab."
         ),
       restart: z.boolean().optional().describe("Restart a connected but stuck plugin"),
       plugin: z

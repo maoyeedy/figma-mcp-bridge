@@ -1,11 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { VERSION } from "../version.js";
 import { CALL_USAGE, parseCall } from "./client.js";
 import { newestApp, patchBuffer, patchFigma, patchState, portBlockers } from "./figma.js";
-import { shows } from "./open.js";
+import { parseFigmaLink, shows } from "./open.js";
 import {
+  bundledPluginHash,
   isNewer,
   pluginOutdated,
   registerPlugin,
@@ -70,6 +72,68 @@ test.each([
 ])("an installed plugin %s is outdated: %p", (version, outdated) => {
   put("version.txt", version + "\n");
   expect(pluginOutdated(dir)).toBe(outdated);
+});
+
+describe("plugin content-hash stamp", () => {
+  const bundledDir = mkdtempSync(path.join(tmpdir(), "figma-bundled-"));
+  const installedDir = mkdtempSync(path.join(tmpdir(), "figma-installed-"));
+  afterAll(() => {
+    rmSync(bundledDir, { recursive: true, force: true });
+    rmSync(installedDir, { recursive: true, force: true });
+  });
+  const writePluginFiles = (root: string, code: string) => {
+    mkdirSync(path.join(root, "dist"), { recursive: true });
+    writeFileSync(path.join(root, "dist", "code.js"), code);
+    writeFileSync(path.join(root, "dist", "index.html"), "<html></html>");
+    writeFileSync(path.join(root, "manifest.json"), "{}");
+  };
+  writePluginFiles(bundledDir, "rebuilt bundle");
+  const hash = bundledPluginHash(bundledDir);
+
+  test("same version + different installed content is outdated", () => {
+    writePluginFiles(installedDir, "old bundle");
+    writeFileSync(path.join(installedDir, "version.txt"), `${VERSION} ${hash}\n`);
+    expect(pluginOutdated(installedDir, bundledDir)).toBe(false);
+    writeFileSync(path.join(installedDir, "version.txt"), `${VERSION} deadbeef\n`);
+    expect(pluginOutdated(installedDir, bundledDir)).toBe(true);
+  });
+
+  test("same version + matching stamp hash is not outdated", () => {
+    writePluginFiles(installedDir, "rebuilt bundle");
+    writeFileSync(path.join(installedDir, "version.txt"), `${VERSION} ${hash}\n`);
+    expect(pluginOutdated(installedDir, bundledDir)).toBe(false);
+  });
+
+  test("same version with legacy stamp falls back to comparing installed bytes", () => {
+    writePluginFiles(installedDir, "rebuilt bundle");
+    writeFileSync(path.join(installedDir, "version.txt"), VERSION + "\n");
+    expect(pluginOutdated(installedDir, bundledDir)).toBe(false);
+    writePluginFiles(installedDir, "rebuilt bundle v2");
+    expect(pluginOutdated(installedDir, bundledDir)).toBe(true);
+  });
+
+  test("a strictly newer installed version is never outdated", () => {
+    writeFileSync(path.join(installedDir, "version.txt"), `999.0.0 deadbeef\n`);
+    expect(pluginOutdated(installedDir, bundledDir)).toBe(false);
+  });
+});
+
+test("FigJam board and design links parse, and shows() matches board tabs", () => {
+  expect(parseFigmaLink("https://www.figma.com/board/AbC123/My-Board?node-id=1")).toEqual({
+    key: "AbC123",
+    kind: "board",
+  });
+  expect(parseFigmaLink("https://figma.com/design/XYZ/my-file")).toEqual({
+    key: "XYZ",
+    kind: "design",
+  });
+  expect(parseFigmaLink("part of a title")).toEqual({});
+  expect(
+    shows(
+      { title: "Board \u2013 Figma", url: "https://www.figma.com/board/k1/My-Board" },
+      { fileName: "Other", fileKey: "k1" }
+    )
+  ).toBe(true);
 });
 
 test("only a font helper whose parent owns the debug port is ended", () => {
