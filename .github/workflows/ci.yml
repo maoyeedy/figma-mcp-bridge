@@ -23,6 +23,11 @@ jobs:
       - name: Set up Bun workspace
         uses: ./.github/actions/setup-workspace
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       # Builds, typechecks (bun check), lints (bun lint), checks formatting (bun fmt)
       # and runs the server, plugin and tools tests.
       - name: Run check
